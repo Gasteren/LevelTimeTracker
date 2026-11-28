@@ -15,9 +15,19 @@ local RELOAD_GRACE = 300
 local MIN_RATE_TIME = 120
 -- Two level-ups closer together than this are one jump: the level in between was skipped.
 local SAME_MOMENT = 2
+-- The pace right now: the XP and kills of the last 10 minutes.
+local RECENT = 600
+-- The level-up line in chat waits (up to this long) for a kill or quest whose XP is still on its way.
+local ANNOUNCE_WAIT = 5
+-- Level-ups this close together are levels gained at once: one line in chat.
+local MERGE = 0.3
+
+local function newSession()
+	return { start = GetTime(), xp = 0, levels = 0, kills = 0, quests = 0, gains = {}, killTimes = {} }
+end
 
 Tracker.level = 0
-Tracker.session = { start = 0, xp = 0, levels = 0 }
+Tracker.session = { start = 0, xp = 0, levels = 0, kills = 0, quests = 0, gains = {}, killTimes = {} }
 Tracker.xp = { cur = 0, max = 0, level = 0 }
 
 local function readXP()
@@ -237,6 +247,62 @@ function Tracker:ETA()
 	return max(0, maxXP - cur) / rate * 3600
 end
 
+-- Adds an XP gain or a kill to the session's list of the last 10 minutes ({ time, XP }).
+function Tracker:Recent(list, value)
+	local entries = self.session[list]
+	local now = GetTime()
+	entries[#entries + 1] = { now, value }
+	local keep, n = 0, #entries
+	for i = 1, n do
+		local e = entries[i]
+		if now - e[1] <= RECENT then
+			keep = keep + 1
+			entries[keep] = e
+		end
+	end
+	for i = keep + 1, n do
+		entries[i] = nil
+	end
+end
+
+-- A kill or quest this session.
+function Tracker:Counted(kind)
+	local s = self.session
+	s[kind] = (s[kind] or 0) + 1
+	if kind == "kills" then
+		self:Recent("killTimes", 1)
+	end
+end
+
+-- The pace right now: XP and kills per hour over the last 10 minutes (the session, while it is shorter); nil early on.
+function Tracker:RecentRates()
+	local span = min(RECENT, self:SessionTime())
+	if span < MIN_RATE_TIME then
+		return nil
+	end
+	local now, xp, kills = GetTime(), 0, 0
+	for _, e in ipairs(self.session.gains) do
+		if now - e[1] <= RECENT then
+			xp = xp + e[2]
+		end
+	end
+	for _, e in ipairs(self.session.killTimes) do
+		if now - e[1] <= RECENT then
+			kills = kills + 1
+		end
+	end
+	return xp / span * 3600, kills / span * 3600
+end
+
+-- Kills per hour this session (nil early on, or without kills).
+function Tracker:KillRate()
+	local t = self:SessionTime()
+	if t < MIN_RATE_TIME or self.session.kills <= 0 then
+		return nil
+	end
+	return self.session.kills / t * 3600
+end
+
 function Tracker:OnXP()
 	if not self.char then
 		return
@@ -247,23 +313,30 @@ function Tracker:OnXP()
 	end
 	local cur, maxXP = readXP()
 	local s = self.xp
-	local gained
+	-- The XP gained, per level it went into.
+	local parts
 	if self.level > s.level then
 		-- Levelled since the last reading: the rest of the old level, then the new one's XP.
-		gained = max(0, s.max - s.cur) + cur
+		parts = { { level = s.level, xp = max(0, s.max - s.cur) }, { level = self.level, xp = cur } }
 		s.level = self.level
 	elseif cur < s.cur then
 		-- The XP rolled over before the level-up event came in.
-		gained = max(0, s.max - s.cur) + cur
+		parts = { { level = self.level, xp = max(0, s.max - s.cur) }, { level = self.level + 1, xp = cur } }
 		s.level = self.level + 1
 	else
-		gained = cur - s.cur
+		parts = { { level = self.level, xp = cur - s.cur } }
 	end
-	if gained > 0 then
-		self.session.xp = self.session.xp + gained
+	local gained = 0
+	for _, part in ipairs(parts) do
+		gained = gained + part.xp
 	end
 	s.cur, s.max = cur, maxXP
 	self.char.xpCur, self.char.xpMax = cur, maxXP
+	if gained > 0 then
+		self.session.xp = self.session.xp + gained
+		self:Recent("gains", gained)
+		ns:Fire("XP_GAINED", parts)
+	end
 	ns:Fire("XP")
 end
 
@@ -280,6 +353,11 @@ function Tracker:Announce(old, new)
 	local msg, ending
 	if Data.Timed(e) then
 		local took = C(COLOR.white, U.DurationLong(e.t))
+		-- The kills and quests of the level (counted from its start).
+		local counts = new - old == 1 and type(e.xp) == "number" and not e.partial and Data.CountText(e.kills, e.quests)
+		if counts and counts ~= "" then
+			took = took .. " (" .. counts .. ")"
+		end
 		local diff = ns.S.compare and new - old == 1 and Data.Change(c, old)
 		if diff and abs(diff) >= 1 then
 			local how = diff < 0 and C(COLOR.green, format(L["%s faster"], U.DurationLong(-diff)))
@@ -304,21 +382,33 @@ function Tracker:Announce(old, new)
 	ns.Print(msg)
 end
 
--- The game sends one event per level: levels gained together get one line in chat.
+-- The game sends one event per level: levels gained together (within MERGE seconds) get one line in chat.
 function Tracker:QueueAnnounce(old, new)
 	local q = self.queued
 	if q then
-		q.to = new
-		return
-	end
-	self.queued = { from = old, to = new }
-	C_Timer.After(0.3, function()
-		local pendingLine = Tracker.queued
-		Tracker.queued = nil
-		if pendingLine then
-			Tracker:Announce(pendingLine.from, pendingLine.to)
+		if GetTime() - q.at <= MERGE then
+			q.to = new
+			return
 		end
-	end)
+		-- A level-up of its own while the line before still waits: that one goes out now.
+		self.queued = nil
+		self:Announce(q.from, q.to)
+	end
+	local line = { from = old, to = new, at = GetTime() }
+	self.queued = line
+	local function announce()
+		if Tracker.queued ~= line then
+			return
+		end
+		-- The kill or quest that finished the level may still wait for its XP.
+		if ns.Sources and ns.Sources:Waiting() and GetTime() - line.at < ANNOUNCE_WAIT then
+			C_Timer.After(0.3, announce)
+			return
+		end
+		Tracker.queued = nil
+		Tracker:Announce(line.from, line.to)
+	end
+	C_Timer.After(MERGE, announce)
 end
 
 function Tracker:LevelReached(newLevel)
@@ -389,7 +479,10 @@ function Tracker:Enable()
 	-- A record from before characters had a GUID, of a deleted character whose name a new one took: start over.
 	if not c.guid and c.level and (level < c.level or (c.class and classFile and c.class ~= classFile)) then
 		c.levels, c.first, c.played, c.levelPlayed, c.playedAt, c.session = {}, nil, nil, nil, nil, nil
+		c.tally, c.lastKills, c.lastQuests, c.xpCur = nil, nil, nil, nil
 	end
+	-- The XP when the character was last seen here (XP gained since then wasn't counted).
+	self.loginXP = { level = c.level, cur = c.xpCur }
 	c.key = key
 	c.guid = me.guid or c.guid
 	c.name = me.name or c.name
@@ -406,7 +499,7 @@ function Tracker:Enable()
 	local cur, maxXP = readXP()
 	self.xp = { cur = cur, max = maxXP, level = level }
 	c.xpCur, c.xpMax = cur, maxXP
-	self.session = { start = GetTime(), xp = 0, levels = 0 }
+	self.session = newSession()
 
 	ns:RegisterEvent("PLAYER_ENTERING_WORLD", function(_, isInitialLogin, isReloadingUi)
 		Tracker:OnEnteringWorld(isInitialLogin, isReloadingUi)
@@ -450,7 +543,20 @@ function Tracker:OnEnteringWorld(_, isReloadingUi)
 	c.session = nil
 	if isReloadingUi and type(saved) == "table" and saved.savedAt and t - saved.savedAt < RELOAD_GRACE then
 		local away = max(0, t - saved.savedAt)
-		self.session = { start = GetTime() - (saved.elapsed or 0) - away, xp = saved.xp or 0, levels = saved.levels or 0 }
+		local s = newSession()
+		s.start = GetTime() - (tonumber(saved.elapsed) or 0) - away
+		s.xp, s.levels = tonumber(saved.xp) or 0, tonumber(saved.levels) or 0
+		s.kills, s.quests = tonumber(saved.kills) or 0, tonumber(saved.quests) or 0
+		-- The last 10 minutes, saved as seconds before logging out.
+		for _, list in ipairs({ "gains", "killTimes" }) do
+			for _, e in ipairs(type(saved[list]) == "table" and saved[list] or {}) do
+				local ago, value = tonumber(e[1]), tonumber(e[2])
+				if ago and value and ago + away <= RECENT then
+					s[list][#s[list] + 1] = { GetTime() - away - ago, value }
+				end
+			end
+		end
+		self.session = s
 	end
 	if isReloadingUi and c.playedAt and c.played and c.levelPlayed and t - c.playedAt < RELOAD_GRACE then
 		local away = max(0, t - c.playedAt)
@@ -478,6 +584,16 @@ function Tracker:OnLogout()
 		c.played, c.levelPlayed, c.playedAt = floor(self:Played() + 0.5), floor(self:LevelTime() + 0.5), stamp
 	end
 	c.xpCur, c.xpMax = readXP()
-	c.session = { xp = self.session.xp, levels = self.session.levels, elapsed = floor(self:SessionTime() + 0.5),
-		savedAt = stamp }
+	local s, now = self.session, GetTime()
+	local function ages(list)
+		local out = {}
+		for _, e in ipairs(list) do
+			if now - e[1] <= RECENT then
+				out[#out + 1] = { floor(now - e[1] + 0.5), e[2] }
+			end
+		end
+		return out
+	end
+	c.session = { xp = s.xp, levels = s.levels, kills = s.kills, quests = s.quests,
+		elapsed = floor(self:SessionTime() + 0.5), savedAt = stamp, gains = ages(s.gains), killTimes = ages(s.killTimes) }
 end

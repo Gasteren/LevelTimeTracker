@@ -8,7 +8,7 @@ local format, floor, max, min = string.format, math.floor, math.max, math.min
 local BANNER_H = 96
 local GAP = 22 -- between boxes (their titles sit in the gap)
 local LEFT_W = 330
-local THIS_H = 150
+local THIS_H = 172
 local RECENT_H = 182
 local RECENT_ROWS = 8
 local PORTRAIT = 58
@@ -106,7 +106,7 @@ local function buildThisLevel(panel)
 	end)
 	box.bar:SetScript("OnLeave", W.HideTip)
 	box.rows = {}
-	for i = 1, 5 do
+	for i = 1, 6 do
 		box.rows[i] = UI.StatRow(box, "")
 	end
 	return box
@@ -115,8 +115,9 @@ end
 -- The rows of the "This level" box while leveling, and at max level: label (%d: the level), tooltip.
 local LEVELING_ROWS = {
 	{ L["Time on this level"], L["Counted like /played: all the time you are logged in on this character since you reached this level."] },
-	{ L["XP to go"] },
+	{ L["XP to go"], L["And about how many kills or quests that is, at the XP of your last ones. Rested XP doubles the XP of kills while it lasts."] },
 	{ L["Next level in"], L["At the pace of this session (the XP per hour)."] },
+	{ L["XP from"], L["The kills and quests of this level, and the share of its XP each gave. The rest came from exploring, gathering and the like."] },
 	{ L["Rested XP"], L["Rested XP doubles the XP from kills until it runs out. You gain it while resting in an inn or a city."] },
 	{ L["Reached level %d"] },
 }
@@ -144,9 +145,10 @@ local function buildSession(panel, top)
 	box:SetWidth(LEFT_W)
 	box.rows = {
 		UI.StatRow(box, L["Session length"], L["Since you logged in (a /reload doesn't start a new session)."]),
-		UI.StatRow(box, L["XP gained"]),
-		UI.StatRow(box, L["Levels gained"]),
+		UI.StatRow(box, L["XP gained"], L["The XP of this session, and the levels it gave."]),
 		UI.StatRow(box, L["XP per hour"], L["The XP of this session, per hour of it."]),
+		UI.StatRow(box, L["Kills and quests"], L["The kills that gave XP this session (and how many per hour), and the quests turned in for XP."]),
+		UI.StatRow(box, L["Last 10 minutes"], L["Your pace right now: the XP and the kills of the last 10 minutes, per hour."]),
 		UI.StatRow(box, L["Played in total"], L["All the time on this character, as /played says."]),
 	}
 	return box
@@ -218,6 +220,7 @@ local function buildRecords(panel, top)
 		UI.StatRow(box, L["Slowest level"]),
 		UI.StatRow(box, L["Average level"], L["The average of the levels with a time (levels skipped at once don't count)."]),
 		UI.StatRow(box, L["Time spent leveling"], L["All timed levels together."]),
+		UI.StatRow(box, L["XP from"]),
 	}
 	return box
 end
@@ -247,6 +250,7 @@ function UI.LevelTip(owner, item, c)
 	if item.zone then
 		lines[#lines + 1] = { L["Zone"], item.zone }
 	end
+	UI.SplitLines(lines, item)
 	if item.legacy then
 		lines[#lines + 1] = C(COLOR.grey, L["Timed by Level Time Tracker 1.x, which didn't keep dates or zones."])
 	end
@@ -302,10 +306,32 @@ local function tick(panel)
 	local s = T.session
 	local rows = panel.session.rows
 	rows[1].value:SetText(U.Duration(T:SessionTime()))
-	rows[2].value:SetText(U.Number(s.xp))
-	rows[3].value:SetText(tostring(s.levels))
-	rows[4].value:SetText(rate and U.Short(rate) or dash())
-	rows[5].value:SetText(played and U.DurationLong(played) or dash())
+	local gained = U.Number(s.xp)
+	if s.levels > 0 then
+		gained = gained .. C(COLOR.grey, " (" .. format(s.levels == 1 and L["%d level"] or L["%d levels"], s.levels) .. ")")
+	end
+	rows[2].value:SetText(gained)
+	rows[3].value:SetText(rate and U.Short(rate) or dash())
+	local counts = {}
+	if s.kills > 0 then
+		local killRate = T:KillRate()
+		counts[1] = Data.Kills(s.kills) .. (killRate and C(COLOR.grey, " (" .. format(L["%s/h"], U.Short(killRate)) .. ")") or "")
+	end
+	if s.quests > 0 then
+		counts[#counts + 1] = Data.Quests(s.quests)
+	end
+	rows[4].value:SetText(#counts > 0 and table.concat(counts, ", ") or dash())
+	local recentXP, recentKills = T:RecentRates()
+	if recentXP then
+		local text = format(L["%s XP/h"], U.Short(recentXP))
+		if recentKills > 0 then
+			text = text .. ", " .. format(L["%s kills/h"], U.Short(recentKills))
+		end
+		rows[5].value:SetText(text)
+	else
+		rows[5].value:SetText(dash())
+	end
+	rows[6].value:SetText(played and U.DurationLong(played) or dash())
 end
 
 local function refreshBanner(panel)
@@ -375,17 +401,30 @@ local function refreshThisLevel(panel)
 		box.rows[4].value:SetText(span and span > 0 and U.Duration(span) or dash())
 	else
 		setRows(box, LEVELING_ROWS, T.level)
-		box.rows[5].value:SetText(reachedText)
+		box.rows[6].value:SetText(reachedText)
 		box.title:SetText(format(L["This level: %d %s %d"], T.level, UI.ARROW, T.level + 1))
 		box.bar:Set(format("%d%%", floor(frac * 100)), cur, maxXP, W.XP[1], W.XP[2], W.XP[3],
 			format("%s / %s", U.Number(cur), U.Number(maxXP)))
 		box.bar:SetExtra(rested, W.RESTED[1], W.RESTED[2], W.RESTED[3])
-		box.rows[2].value:SetText(U.Number(max(0, maxXP - cur)))
+		local togo = U.Number(max(0, maxXP - cur))
+		local kills, quests = ns.Sources:ToGo()
+		local inKills = UI.ToGoText(kills, quests)
+		if inKills then
+			togo = togo .. C(COLOR.grey, " (" .. inKills .. ")")
+		end
+		box.rows[2].value:SetText(togo)
+		local tally = c.tally and c.tally[T.level]
+		box.rows[4].value:SetText(UI.FromText(tally) or dash())
+		local tip = LEVELING_ROWS[4][2]
+		if tally and ((tonumber(tally.from) or 0) > 0 or (tonumber(tally.missed) or 0) > 0) then
+			tip = tip .. "\n\n" .. L["Counted from part way into the level: some of its kills and quests aren't in here."]
+		end
+		box.rows[4]:SetLabel(LEVELING_ROWS[4][1], tip)
 		local text = rested > 0 and U.Number(rested) or C(COLOR.grey, L["none"])
 		if IsResting and IsResting() then
 			text = text .. C(COLOR.grey, " (" .. L["resting"] .. ")")
 		end
-		box.rows[4].value:SetText(text)
+		box.rows[5].value:SetText(text)
 	end
 end
 
@@ -433,6 +472,14 @@ local function refreshRecords(panel)
 	rows[2].value:SetText(s.slowest and (U.DurationLong(s.slowest.t) .. " " .. level(s.slowest)) or dash())
 	rows[3].value:SetText(s.average and U.DurationLong(s.average) or dash())
 	rows[4].value:SetText(s.count > 0 and (U.DurationLong(s.total) .. " " .. C(COLOR.grey, format(s.count == 1 and L["(%d level)"] or L["(%d levels)"], s.count))) or dash())
+	rows[5].value:SetText(s.counted > 0 and UI.FromText(s) or dash())
+	local tip = L["Where the XP of your levels came from: kills, quests, and the rest (exploring, gathering and the like)."]
+	local split = Data.Split(s)
+	if split then
+		tip = tip .. "\n\n" .. format(L["Counted on %d levels: %s XP from kills, %s from quests and %s from the rest."],
+			s.counted, U.Number(split.kill), U.Number(split.quest), U.Number(split.other))
+	end
+	rows[5]:SetLabel(L["XP from"], tip)
 end
 
 local function refresh(panel)

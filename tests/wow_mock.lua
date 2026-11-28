@@ -260,7 +260,12 @@ api.RequestTimePlayed = function()
 end
 
 -- The player gains XP (and levels, in the order the game sends the events: MOCK.order = "levelFirst" or "xpFirst").
-function MOCK.GainXP(amount)
+-- hooks: { before = before anything changes, afterLevel = after the level-up events, after = after the XP update }.
+function MOCK.GainXP(amount, hooks)
+	hooks = hooks or {}
+	if hooks.before then
+		hooks.before()
+	end
 	local p = MOCK.player
 	local old = p.level
 	p.xp = p.xp + amount
@@ -294,9 +299,18 @@ function MOCK.GainXP(amount)
 	if MOCK.order == "xpFirst" then
 		MOCK.Fire("PLAYER_XP_UPDATE", "player")
 		levelEvents()
+		if hooks.afterLevel then
+			hooks.afterLevel()
+		end
 	else
 		levelEvents()
+		if hooks.afterLevel then
+			hooks.afterLevel()
+		end
 		MOCK.Fire("PLAYER_XP_UPDATE", "player")
+	end
+	if hooks.after then
+		hooks.after()
 	end
 end
 
@@ -305,8 +319,46 @@ function MOCK.LevelUp()
 	MOCK.GainXP(MOCK.player.xpMax - MOCK.player.xp)
 end
 
+-- A kill worth `base` XP (rested XP doubles it while it lasts). The game puts "Boar dies, you gain 120 experience." in
+-- chat before the XP comes in (MOCK.reportLate: after it). Returns the XP gained.
+function MOCK.Kill(base, name)
+	local p = MOCK.player
+	local bonus = math.min(base, p.rested)
+	local xp = base + bonus
+	local text = string.format(api.COMBATLOG_XPGAIN_FIRSTPERSON, name or "Kobold Vermin", xp)
+	if bonus > 0 then
+		text = text .. string.format(" (+%d exp Rested bonus)", bonus)
+	end
+	local function report()
+		MOCK.Fire("CHAT_MSG_COMBAT_XP_GAIN", text, "", "", "", "", "", 0, 0, "")
+	end
+	-- The rested XP goes down with the XP update.
+	local function spend()
+		p.rested = p.rested - bonus
+	end
+	if MOCK.reportLate then
+		spend()
+		MOCK.GainXP(xp, { after = report })
+	else
+		MOCK.GainXP(xp, { before = function()
+			report()
+			spend()
+		end })
+	end
+	return xp
+end
+
+-- A quest turned in for `xp`: the game sends the level-up (if any), then QUEST_TURNED_IN, then the XP.
+function MOCK.Quest(xp, questID)
+	MOCK.GainXP(xp, { afterLevel = function()
+		MOCK.Fire("QUEST_TURNED_IN", questID or 783, xp, 500)
+	end })
+end
+
 -- Strings, classes, numbers ----------------------------------------------------------------------------------------------
 YES, NO = "Yes", "No"
+-- The game's kill line (GlobalStrings, the same in both games).
+api.COMBATLOG_XPGAIN_FIRSTPERSON = "%s dies, you gain %d experience."
 api.LOCALIZED_CLASS_NAMES_MALE = { MAGE = "Mage", WARRIOR = "Warrior", PRIEST = "Priest", ROGUE = "Rogue" }
 api.RAID_CLASS_COLORS = {
 	MAGE = { r = 0.25, g = 0.78, b = 0.92 }, WARRIOR = { r = 0.78, g = 0.61, b = 0.43 },

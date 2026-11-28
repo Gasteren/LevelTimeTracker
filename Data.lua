@@ -2,14 +2,17 @@
 --   name, surname (WoW: Forever's second name), realm, guid: who it is (see Data.Me)
 --   levels[n] = { t = seconds spent on level n, at = when level n + 1 was reached (realm time),
 --                 played = /played in total at that moment, zone = where, skipped = true (no time on it),
---                 legacy = true (recorded by Level Time Tracker 1.x, which only kept the time) }
+--                 legacy = true (recorded by Level Time Tracker 1.x, which only kept the time),
+--                 xp = XP counted on the level, kills, killXP, quests, questXP = where it came from (since 2.1),
+--                 partial = true (counted from part way into the level) }
+--   tally[n] = the same counts for the level in progress (Sources.lua); lastKills, lastQuests = XP of the last ones
 local ADDON, ns = ...
 local L, U = ns.L, ns.U
 
 local Data = {}
 ns.Data = Data
 
-local floor, max, min, abs = math.floor, math.max, math.min, math.abs
+local floor, max, min, abs, format = math.floor, math.max, math.min, math.abs, string.format
 
 Data.VERSION = 2
 
@@ -20,6 +23,7 @@ local DEFAULTS = {
 	miniLocked = false,
 	miniAtMax = false, -- keep the mini tracker at max level
 	miniHideCombat = false,
+	miniKills = true, -- kills and quests to go on the mini tracker
 	scale = 1,
 	theme = "classic",
 	tab = "overview",
@@ -279,14 +283,15 @@ function Data.Characters()
 	return list
 end
 
--- Levels as a list, highest first: { level, t, at, played, zone, skipped, legacy }.
+-- Levels as a list, highest first: { level, t, at, played, zone, skipped, legacy, and the counts (see the top) }.
 function Data.Levels(c)
 	local list = {}
 	for lvl, e in pairs(c and c.levels or {}) do
 		lvl = tonumber(lvl)
 		if lvl and type(e) == "table" then
 			list[#list + 1] = { level = lvl, t = e.t, at = e.at, played = e.played, zone = e.zone, skipped = e.skipped,
-				legacy = e.legacy }
+				legacy = e.legacy, xp = e.xp, kills = e.kills, killXP = e.killXP, quests = e.quests, questXP = e.questXP,
+				partial = e.partial }
 		end
 	end
 	table.sort(list, function(a, b)
@@ -300,9 +305,11 @@ function Data.Timed(e)
 	return e ~= nil and not e.skipped and e.t ~= nil and e.t > 0
 end
 
--- count, total, average, fastest/slowest { level, t }, the highest timed level and how many levels have no time.
+-- count, total, average, fastest/slowest { level, t }, the highest timed level and how many levels have no time; and
+-- over the levels whose kills and quests were counted: counted, xp, kills, killXP, quests, questXP.
 function Data.Stats(c)
-	local s = { count = 0, total = 0, skipped = 0, untracked = 0 }
+	local s = { count = 0, total = 0, skipped = 0, untracked = 0, counted = 0, xp = 0, kills = 0, killXP = 0, quests = 0,
+		questXP = 0 }
 	for lvl, e in pairs(c and c.levels or {}) do
 		lvl = tonumber(lvl)
 		if lvl and type(e) == "table" then
@@ -321,10 +328,55 @@ function Data.Stats(c)
 			else
 				s.untracked = s.untracked + 1
 			end
+			if type(e.xp) == "number" then
+				s.counted = s.counted + 1
+				s.xp = s.xp + e.xp
+				s.kills, s.killXP = s.kills + (e.kills or 0), s.killXP + (e.killXP or 0)
+				s.quests, s.questXP = s.quests + (e.quests or 0), s.questXP + (e.questXP or 0)
+			end
 		end
 	end
 	s.average = s.count > 0 and s.total / s.count or nil
 	return s
+end
+
+-- "1 kill", "1,234 kills"; "1 quest", "12 quests".
+function Data.Kills(n)
+	return format(n == 1 and L["%s kill"] or L["%s kills"], U.Number(n))
+end
+
+function Data.Quests(n)
+	return format(n == 1 and L["%s quest"] or L["%s quests"], U.Number(n))
+end
+
+-- "37 kills, 5 quests", "1 kill", "" (sep: between them).
+function Data.CountText(kills, quests, sep)
+	local parts = {}
+	kills, quests = tonumber(kills) or 0, tonumber(quests) or 0
+	if kills > 0 then
+		parts[#parts + 1] = Data.Kills(kills)
+	end
+	if quests > 0 then
+		parts[#parts + 1] = Data.Quests(quests)
+	end
+	return table.concat(parts, sep or ", ")
+end
+
+-- Where the XP of a level (or a tally, or Stats) came from: { kill, quest, other, total } XP and the share of each;
+-- nil when nothing was counted.
+function Data.Split(e)
+	local xp = type(e) == "table" and tonumber(e.xp)
+	if not xp then
+		return nil
+	end
+	local kill, quest = max(0, tonumber(e.killXP) or 0), max(0, tonumber(e.questXP) or 0)
+	local total = max(xp, kill + quest)
+	if total <= 0 then
+		return nil
+	end
+	local other = total - kill - quest
+	return { kill = kill, quest = quest, other = other, total = total, killShare = kill / total,
+		questShare = quest / total, otherShare = other / total }
 end
 
 -- How much longer (+) or shorter (-) level n took than level n - 1, when both have a time.
