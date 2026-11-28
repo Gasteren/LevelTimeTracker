@@ -263,6 +263,34 @@ function U.DateTime(ts)
 	return ts and date(L["%d %b %Y, %H:%M"], ts) or ""
 end
 
+-- 26 Oct, 15:40 (lists; the year is in the tooltip)
+function U.ShortDateTime(ts)
+	return ts and date(L["%d %b, %H:%M"], ts) or ""
+end
+
+-- 0.62 -> 62%
+function U.Percent(share)
+	return format("%d%%", floor((share or 0) * 100 + 0.5))
+end
+
+-- A Lua pattern that reads one of the game's messages from its format string ("%s dies, you gain %d experience."),
+-- from the start of the message. Each %s or %d (also "%2$d", as some languages write them) becomes a capture; returns
+-- the pattern and, for each capture, "s" or "d".
+function U.FormatPattern(fmt)
+	local kinds = {}
+	local p = fmt:gsub("%%%d*%$?([sd])", function(kind)
+		kinds[#kinds + 1] = kind
+		return "\001" .. kind
+	end)
+	p = p:gsub("[%^%$%(%)%.%[%]%*%+%-%?%%]", "%%%0")
+	-- Korean picks a word ending from a choice in the string ("|1이;가;").
+	p = p:gsub("|1[^;]*;[^;]*;", ".-")
+	p = p:gsub("\001([sd])", function(kind)
+		return kind == "d" and "(%d+)" or "(.-)"
+	end)
+	return "^" .. p, kinds
+end
+
 local function dayNumber(ts)
 	local t = date("*t", ts)
 	return floor(time({ year = t.year, month = t.month, day = t.day, hour = 12 }) / 86400)

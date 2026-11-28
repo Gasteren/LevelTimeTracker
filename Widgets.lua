@@ -1345,7 +1345,8 @@ function W.Window(name, title, width, height, opts)
 	end)
 	f:SetScale(W.Scale())
 	W.windows[#W.windows + 1] = f
-	W.RestorePos(f)
+	-- opts.y: where it first opens, above (+) or below (-) the centre of the screen.
+	W.RestorePos(f, "CENTER", "CENTER", 0, opts.y or 0)
 	return f
 end
 

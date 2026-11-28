@@ -53,6 +53,9 @@ function Options.ResetCharacter()
 	end
 	c.levels = {}
 	c.first = { level = T.level, at = ns.Now() }
+	-- Kills and quests count again from here.
+	c.tally = nil
+	ns.Sources:Start()
 	ns:Fire("DATA_CHANGED", T.key)
 	ns.Print(L["Every level time of this character is gone. Timing starts again from level %d."], T.level)
 end
@@ -95,6 +98,9 @@ local function create(panel)
 	get, set = setting("miniHideCombat")
 	add(W.Check(panel, L["Hide it in combat"], nil, get, set))
 		:SetPoint("TOPLEFT", x1 + 18, y - 100)
+	get, set = setting("miniKills")
+	panel.miniKills = add(W.Check(panel, L["Show kills and quests to go"], L["A line under the bar: about how many kills or quests the rest of the level takes, and your XP per hour of the last 10 minutes."], get, set))
+	panel.miniKills:SetPoint("TOPLEFT", x1 + 18, y - 126)
 
 	y = -6
 	header(panel, L["Window"], x2, y)
@@ -135,7 +141,7 @@ local function create(panel)
 
 	-- The slash commands, for reference.
 	local box = W.Box(panel, L["Commands"])
-	box:SetPoint("TOPLEFT", x1, -262)
+	box:SetPoint("TOPLEFT", x1, -290)
 	box:SetPoint("BOTTOMLEFT", x1, 0)
 	box:SetWidth(330)
 	box.rows = {}

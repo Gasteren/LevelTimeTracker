@@ -9,9 +9,20 @@ local function timed(item)
 	return Data.Timed(item) and item.t or nil
 end
 
+-- A level's kills or quests: blank before they were counted (version 2.1), grey when counted from part way in.
+local function count(item, n)
+	if type(item.xp) ~= "number" then
+		return ""
+	end
+	if item.partial then
+		return U.Number(n or 0), 0.6, 0.6, 0.6
+	end
+	return U.Number(n or 0)
+end
+
 local COLUMNS = {
 	{
-		key = "level", label = L["Level"], width = 84, defaultDesc = true,
+		key = "level", label = L["Level"], width = 74, defaultDesc = true,
 		get = function(item)
 			return format("%d %s %d", item.level, UI.ARROW, item.level + 1), W.theme.label[1], W.theme.label[2], W.theme.label[3]
 		end,
@@ -20,7 +31,7 @@ local COLUMNS = {
 		end,
 	},
 	{
-		key = "time", label = L["Time"], width = 96, justify = "RIGHT", defaultDesc = true,
+		key = "time", label = L["Time"], width = 84, justify = "RIGHT", defaultDesc = true,
 		tip = L["How long the level took, counted like /played."],
 		get = function(item)
 			if item.skipped then
@@ -46,16 +57,36 @@ local COLUMNS = {
 		end,
 	},
 	{
-		key = "reached", label = L["Reached"], width = 124, defaultDesc = true,
+		key = "kills", label = L["Kills"], width = 50, justify = "RIGHT", defaultDesc = true,
+		tip = L["Kills that gave XP on the level (counted since version 2.1; grey: from part way into the level). The tooltip has the XP each gave."],
 		get = function(item)
-			return item.at and U.DateTime(item.at) or "", 0.75, 0.75, 0.75
+			return count(item, item.kills)
+		end,
+		sortValue = function(item)
+			return type(item.xp) == "number" and (item.kills or 0) or nil
+		end,
+	},
+	{
+		key = "quests", label = L["Quests"], width = 58, justify = "RIGHT", defaultDesc = true,
+		tip = L["Quests turned in for XP on the level (counted since version 2.1; grey: from part way into the level)."],
+		get = function(item)
+			return count(item, item.quests)
+		end,
+		sortValue = function(item)
+			return type(item.xp) == "number" and (item.quests or 0) or nil
+		end,
+	},
+	{
+		key = "reached", label = L["Reached"], width = 98, defaultDesc = true,
+		get = function(item)
+			return item.at and U.ShortDateTime(item.at) or "", 0.75, 0.75, 0.75
 		end,
 		sortValue = function(item)
 			return item.at
 		end,
 	},
 	{
-		key = "played", label = L["/played"], width = 86, justify = "RIGHT", defaultDesc = true,
+		key = "played", label = L["/played"], width = 76, justify = "RIGHT", defaultDesc = true,
 		tip = L["/played in total when the level was reached."],
 		get = function(item)
 			return item.played and U.Duration(item.played) or "", 0.75, 0.75, 0.75
@@ -65,7 +96,7 @@ local COLUMNS = {
 		end,
 	},
 	{
-		key = "zone", label = L["Zone"], width = 142,
+		key = "zone", label = L["Zone"], width = 124,
 		get = function(item)
 			return item.zone or "", 0.75, 0.75, 0.75
 		end,

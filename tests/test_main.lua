@@ -561,6 +561,329 @@ T("WoW: Forever: levels split by the realm name changing are joined back togethe
 end, "forever")
 
 ---------------------------------------------------------------------------
+-- Kills and quests: per level, with the XP each gave, and the pace while killing
+---------------------------------------------------------------------------
+local function line(text)
+	MOCK.Fire("CHAT_MSG_COMBAT_XP_GAIN", text, "", "", "", "", "", 0, 0, "")
+end
+
+T("kills and quests are counted per level, with the XP each gave", function()
+	Boot()
+	local need = MOCK.player.xpMax
+	local kill, quest = math.floor(need / 20), math.floor(need / 5)
+	for _ = 1, 6 do
+		MOCK.Kill(kill)
+	end
+	MOCK.Quest(quest)
+	MOCK.GainXP(50) -- exploring
+	local t = char().tally[12]
+	Eq(t.kills, 6)
+	Eq(t.killXP, 6 * kill)
+	Eq(t.quests, 1)
+	Eq(t.questXP, quest)
+	Eq(t.xp, 6 * kill + quest + 50)
+	Chat()
+	-- A quest that finishes the level with 300 XP to spare.
+	local last = need - MOCK.player.xp + 300
+	MOCK.Quest(last)
+	MOCK.Advance(1)
+	local e = char().levels[12]
+	Eq(e.kills, 6, "the kills of level 12")
+	Eq(e.quests, 2, "the quest that finished level 12 counts for it")
+	Eq(e.killXP, 6 * kill)
+	Eq(e.questXP, quest + last - 300)
+	Eq(e.xp, need, "all of the level's XP")
+	Eq(e.partial, nil, "counted from the start of the level")
+	Eq(NS.Data.Split(e).other, 50, "the rest is other XP")
+	local t13 = char().tally[13]
+	Eq(t13.questXP, 300, "the rest of its XP went into level 13")
+	Eq(t13.quests, nil, "without counting for level 13")
+	Has(Chat(), "Level 13 in 15m 01s (6 kills, 2 quests).", "the level-up line says what the level took")
+end)
+
+for _, case in ipairs({ { "levelFirst", false }, { "xpFirst", false }, { "levelFirst", true }, { "xpFirst", true } }) do
+	local order, late = case[1], case[2]
+	T(("a kill that finishes a level counts for it (%s, kill line %s the XP)"):format(order, late and "after" or "before"), function()
+		MOCK.order, MOCK.reportLate = order, late
+		Boot()
+		local need = MOCK.player.xpMax
+		MOCK.GainXP(need - 60)
+		Chat()
+		MOCK.Kill(100)
+		MOCK.Advance(1)
+		local e = char().levels[12]
+		Eq(e.kills, 1)
+		Eq(e.killXP, 60, "the part of its XP that finished level 12")
+		Eq(e.xp, need)
+		Eq(char().tally[13].killXP, 40, "the rest went into level 13")
+		Eq(char().tally[13].kills, nil)
+		Eq(char().tally[13].xp, 40)
+		Has(Chat(), "(1 kill).")
+	end)
+end
+
+T("the level-up line waits for the XP of the kill that finished the level", function()
+	Boot()
+	MOCK.GainXP(MOCK.player.xpMax - 60)
+	Chat()
+	-- The kill line and the level-up now, the XP a second later.
+	line("Boar dies, you gain 100 experience.")
+	local p = MOCK.player
+	p.level, p.xp, p.xpMax = 13, 40, MOCK.XPFor(13)
+	MOCK.Fire("PLAYER_LEVEL_UP", 13)
+	MOCK.Advance(1)
+	Eq(Chat(), "", "not yet")
+	MOCK.Fire("PLAYER_XP_UPDATE", "player")
+	MOCK.Advance(1)
+	Has(Chat(), "Level 13 in 15m 01s (1 kill).")
+end)
+
+T("a quest that gives two levels doesn't take the XP of the kills after it", function()
+	Boot()
+	-- Level 12 to 14, with 100 XP into level 14.
+	MOCK.Quest(MOCK.player.xpMax + MOCK.XPFor(13) + 100)
+	MOCK.Advance(1)
+	MOCK.Kill(50)
+	MOCK.Advance(0.2)
+	MOCK.Kill(50)
+	MOCK.Advance(10)
+	Eq(char().levels[12].quests, 1, "the quest counts for the level it finished")
+	Ok(char().levels[13].skipped)
+	Eq(char().levels[13].quests, nil)
+	local t = char().tally[14]
+	Eq(t.kills, 2)
+	Eq(t.killXP, 100, "the kills keep their XP")
+	Eq(t.questXP, 100, "the quest's XP into level 14")
+	Eq(t.xp, 200)
+end)
+
+T("a kill past the max level: the level-up line comes right away", function()
+	Boot({ player = { level = MOCK.maxLevel - 1 } })
+	MOCK.GainXP(MOCK.player.xpMax - 60)
+	Chat()
+	MOCK.Kill(500)
+	MOCK.Advance(0.5)
+	Has(Chat(), "That's max level")
+	Eq(char().levels[MOCK.maxLevel - 1].kills, 1)
+	Eq(char().levels[MOCK.maxLevel - 1].killXP, 60, "the part of its XP the level took")
+end)
+
+T("a level-up of its own while the line before still waits gets its own line", function()
+	Boot()
+	MOCK.GainXP(MOCK.player.xpMax - 60)
+	Chat()
+	-- The kill line and two level-ups 2.5 s apart, before any XP update.
+	line("Boar dies, you gain 100 experience.")
+	local p = MOCK.player
+	p.level, p.xp, p.xpMax = 13, 40, MOCK.XPFor(13)
+	MOCK.Fire("PLAYER_LEVEL_UP", 13)
+	MOCK.Advance(2.5)
+	p.level, p.xp, p.xpMax = 14, 0, MOCK.XPFor(14)
+	MOCK.Fire("PLAYER_LEVEL_UP", 14)
+	MOCK.Advance(0.1)
+	local first = Chat()
+	Has(first, "Level 13 in 15m 01s.")
+	HasNot(first, "levels at once")
+	MOCK.Advance(6)
+	Has(Chat(), "Level 14 in 3s")
+end)
+
+T("counting that began part way into a level shows as such", function()
+	Boot({ player = { xp = 1000 } })
+	Eq(char().tally[12].from, 1000, "updated to 2.1 with 1,000 XP into the level")
+	MOCK.Kill(100)
+	Chat()
+	MOCK.LevelUp()
+	MOCK.Advance(1)
+	local e = char().levels[12]
+	Ok(e.partial)
+	Eq(e.kills, 1)
+	HasNot(Chat(), "(1 kill)", "no counts in chat for a level counted from part way")
+	Eq(char().tally[13].from, nil, "the next level counts from its start")
+	NS.UI.ShowLevels(nil)
+	MOCK.Advance(0.01)
+	local row = NS.UI.panels.levels.list.rows[1]
+	Eq(Text(row.cells[4]), "1")
+	Eq(Text(row.cells[5]), "0")
+	Eq((row.cells[4]:GetTextColor()), 0.6, "in grey")
+	Fire(row, "OnEnter")
+	Has(MOCK.TooltipText(), "Counted from part way into the level")
+end)
+
+T("XP gained without Level Time Tracker marks the level as counted from part way", function()
+	local c = savedChar({ xpCur = 400, tally = { [11] = { xp = 5 }, [12] = { xp = 400, kills = 4, killXP = 400 } } })
+	Boot({ db = db({ [KEY] = c }), player = { xp = 900 } })
+	local t = char().tally[12]
+	Eq(t.missed, 500)
+	Eq(t.kills, 4, "the counts so far are kept")
+	Eq(char().tally[11], nil, "a level that was finished without Level Time Tracker")
+	MOCK.LevelUp()
+	MOCK.Advance(1)
+	Ok(char().levels[12].partial)
+end)
+
+T("about how many kills or quests the level still takes, rested XP included", function()
+	Boot()
+	Eq(NS.Sources:ToGo(), nil, "nothing to go on yet")
+	for _ = 1, 3 do
+		MOCK.Kill(100)
+	end
+	MOCK.Quest(1000)
+	local need = MOCK.player.xpMax - MOCK.player.xp
+	local kills, quests, perKill, perQuest = NS.Sources:ToGo()
+	Eq(perKill, 100)
+	Eq(perQuest, 1000)
+	Eq(kills, math.ceil(need / 100))
+	Eq(quests, math.ceil(need / 1000))
+	-- Rested XP doubles kills while it lasts.
+	MOCK.player.rested = need
+	Eq((NS.Sources:ToGo()), math.ceil(need / 2 / 100), "half the kills")
+	MOCK.player.rested = 500
+	Eq((NS.Sources:ToGo()), math.ceil((need - 500) / 100), "500 rested XP saves 5 kills")
+	-- A rested kill is remembered without its bonus.
+	Eq(MOCK.Kill(100), 200)
+	local last = char().lastKills
+	Eq(last[#last], 100)
+	NS.UI.Show("overview")
+	MOCK.Advance(1)
+	kills, quests = NS.Sources:ToGo()
+	Has(Text(NS.UI.panels.overview.this.rows[2].value), ("(about %d kills or %d quests)"):format(kills, quests))
+end)
+
+T("a quest whose XP never comes in still counts, where it was turned in", function()
+	Boot()
+	MOCK.Fire("QUEST_TURNED_IN", 9, 700, 100)
+	MOCK.Advance(3)
+	Eq(char().tally[12].quests, nil, "waiting for its XP")
+	MOCK.Advance(3)
+	Eq(char().tally[12].quests, 1)
+	Eq(char().tally[12].questXP, nil, "without XP")
+end)
+
+T("only the game's kill line is a kill, and a secret one is skipped", function()
+	Boot()
+	line("You gain 50 experience.")
+	MOCK.GainXP(50)
+	MOCK.Fire("QUEST_TURNED_IN", 5, 0, 100)
+	Eq(tracker().session.kills, 0)
+	Eq(tracker().session.quests, 0, "a quest without XP")
+	local text = "Kobold Vermin dies, you gain 80 experience."
+	MOCK.secrets = { [text] = true }
+	line(text)
+	MOCK.GainXP(80)
+	Eq(tracker().session.kills, 0, "a secret line can't be read")
+	MOCK.Advance(6)
+	Eq(char().tally[12].xp, 130, "both are other XP")
+	Eq(char().tally[12].kills, nil)
+end)
+
+T("the kill line in other languages: words in another order, Korean word endings", function()
+	Boot()
+	MOCK.api.COMBATLOG_XPGAIN_FIRSTPERSON = "Ihr erhaltet %2$d Erfahrung, weil %1$s stirbt."
+	Eq(NS.Sources.KillXP("Ihr erhaltet 120 Erfahrung, weil Eber stirbt. (+60 Erholungsbonus)"), 120)
+	Eq(NS.Sources.KillXP("Ihr erhaltet 120 Erfahrung."), nil)
+	local pattern, kinds = NS.U.FormatPattern("%s|1\236\157\180;\234\176\128; \236\163\189\236\151\136\236\138\181\235\139\136\235\139\164. %d")
+	Eq(kinds[2], "d")
+	Eq(select(2, ("\235\138\145\235\140\128\234\176\128 \236\163\189\236\151\136\236\138\181\235\139\136\235\139\164. 45"):match(pattern)), "45")
+end)
+
+T("the pace of the last 10 minutes: XP and kills per hour", function()
+	Boot()
+	MOCK.Advance(1200)
+	Eq(tracker():RecentRates(), 0, "nothing in the last 10 minutes")
+	for _ = 1, 20 do
+		MOCK.Kill(50)
+		MOCK.Advance(15)
+	end
+	local xpRate, killRate = tracker():RecentRates()
+	Near(xpRate, 1000 / 600 * 3600, 0.01)
+	Near(killRate, 20 / 600 * 3600, 0.01)
+	Near(tracker():KillRate(), 20 / tracker():SessionTime() * 3600, 0.01)
+	NS.UI.Show("overview")
+	MOCK.Advance(0.5)
+	local rows = NS.UI.panels.overview.session.rows
+	Eq(Text(rows[4].value), ("20 kills (%s/h)"):format(NS.U.Short(tracker():KillRate())))
+	Eq(Text(rows[5].value), "6,000 XP/h, 120 kills/h")
+	MOCK.Advance(600)
+	Eq(Text(rows[5].value), "0 XP/h", "an idle 10 minutes")
+end)
+
+T("a /reload keeps the kills and quests of the session and its last 10 minutes", function()
+	local now = MOCK.ServerTime()
+	local c = savedChar({ played = 17500, levelPlayed = 400, playedAt = now - 3,
+		session = { xp = 900, levels = 0, kills = 9, quests = 1, elapsed = 900, savedAt = now - 3,
+			gains = { { 700, 100 }, { 300, 400 }, { 60, 400 } }, killTimes = { { 300, 1 }, { 60, 1 } } } })
+	Boot({ db = db({ [KEY] = c }), reload = true })
+	local s = tracker().session
+	Eq(s.kills, 9)
+	Eq(s.quests, 1)
+	Eq(#s.gains, 2, "11 minutes ago is past the last 10 minutes")
+	local xpRate, killRate = tracker():RecentRates()
+	Near(xpRate, 800 / 600 * 3600, 0.01)
+	Near(killRate, 2 / 600 * 3600, 0.01)
+	local saved = Logout().chars[KEY].session
+	Eq(saved.kills, 9)
+	Eq(#saved.gains, 2)
+	Eq(#saved.killTimes, 2)
+end)
+
+T("kills and quests on the Overview, the Levels page and the mini tracker", function()
+	Boot()
+	for _ = 1, 4 do
+		MOCK.Kill(100)
+	end
+	MOCK.Quest(MOCK.player.xpMax - MOCK.player.xp)
+	MOCK.Advance(60)
+	for _ = 1, 3 do
+		MOCK.Kill(100)
+	end
+	MOCK.Advance(120)
+	NS.UI.Show("overview")
+	MOCK.Advance(1)
+	local p = NS.UI.panels.overview
+	Eq(Text(p.this.rows[4].value), "3 kills (100%)", "level 13 so far")
+	Has(Text(p.this.rows[2].value), " kills or ")
+	Has(Text(p.session.rows[4].value), "7 kills (")
+	Has(Text(p.session.rows[4].value), "/h), 1 quest")
+	Has(Text(p.session.rows[5].value), " kills/h")
+	Has(Text(p.records.rows[5].value), "4 kills (")
+	Has(Text(p.records.rows[5].value), "), 1 quest (")
+	NS.UI.ShowLevels(nil)
+	MOCK.Advance(0.01)
+	local row = NS.UI.panels.levels.list.rows[1]
+	Eq(Text(row.cells[4]), "4")
+	Eq(Text(row.cells[5]), "1")
+	Fire(row, "OnEnter")
+	Has(MOCK.TooltipText(), "Kills | 4  \194\183  400 XP (")
+	Has(MOCK.TooltipText(), "Quests | 1  \194\183  ")
+	HasNot(MOCK.TooltipText(), "Other XP", "nothing else gave XP")
+	local mini = LevelTimeTrackerMini
+	Has(Text(mini.togo), " kills or ")
+	Has(Text(mini.pace), " XP/h")
+	Ok(Inside(mini.togo, mini) and Inside(mini.pace, mini), "the line fits the mini tracker")
+	Ok(not mini.togo:IsTruncated(), "and isn't cut short")
+	Ok(Rect(mini.togo).l + Rect(mini.togo).w <= Rect(mini.pace).l, "side by side")
+	Fire(mini, "OnEnter")
+	Has(MOCK.TooltipText(), "Kills to go | about ")
+	Has(MOCK.TooltipText(), "Kills this session | 7 (")
+	NS.S.miniKills = false
+	NS:Fire("SETTINGS_CHANGED", "miniKills")
+	Ok(not mini.togo:IsShown(), "the option takes the line away")
+	Eq(mini:GetHeight(), 50)
+end)
+
+T("at their first places, the window opens clear of the mini tracker", function()
+	Boot()
+	NS.UI.Show("overview")
+	MOCK.Advance(0.1)
+	local mini, plate = Rect(LevelTimeTrackerMini), Rect(LevelTimeTrackerFrame.header)
+	Eq(LevelTimeTrackerMini:GetHeight(), 64, "with its line of kills and quests to go")
+	Ok(mini.b >= plate.b + plate.h, "the mini tracker sits above the window's title plate")
+	local f = Rect(LevelTimeTrackerFrame)
+	Ok(f.b - 32 >= 0, "the tabs under the window are on the screen")
+end)
+
+---------------------------------------------------------------------------
 -- The window
 ---------------------------------------------------------------------------
 local function playSomeLevels()
@@ -610,10 +933,14 @@ T("the Overview shows the banner, this level, the session, recent levels and rec
 	Has(Text(p.this.title), "This level: 17 \194\187 18")
 	Has(Text(p.this.bar.value), "500 / ")
 	Has(Text(p.this.rows[1].value), "31s")
-	Has(Text(p.this.rows[4].value), "800")
-	Has(Text(p.this.rows[4].value), "resting")
+	Has(Text(p.this.rows[5].value), "800")
+	Has(Text(p.this.rows[5].value), "resting")
 	Ok(p.this.bar.extra:IsShown(), "rested XP on the bar")
-	Eq(Text(p.session.rows[3].value), "5", "levels this session")
+	local sessionXP = 500
+	for lvl = 12, 16 do
+		sessionXP = sessionXP + MOCK.XPFor(lvl)
+	end
+	Eq(Text(p.session.rows[2].value), NS.U.Number(sessionXP) .. " (5 levels)", "XP and levels this session")
 	local rows = p.recent.rows
 	Eq(Text(rows[1].level), "16 \194\187 17")
 	Eq(Text(rows[1].time), "40m 00s")
@@ -721,8 +1048,8 @@ T("the Levels page: every level, fastest green, slowest orange, sorting", functi
 	Ok(r == 0.25 and g == 1, "fastest in green")
 	Ok(first.pace:GetValue() > fastest.pace:GetValue(), "pace bars")
 	Ok(Inside(first.pace, first, 0.5), "the pace bar sits in its row")
-	Has(Text(first.cells[4]), ", ")
-	Eq(Text(first.cells[6]), "Elwynn Forest")
+	Has(Text(first.cells[6]), ", ")
+	Eq(Text(first.cells[8]), "Elwynn Forest")
 	Has(Text(p.summary), "5 levels timed")
 	Ok(not p.mine:IsShown(), "no back button on your own levels")
 	-- Sort by time (longest first), then shortest first.

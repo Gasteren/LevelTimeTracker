@@ -31,6 +31,9 @@ VERIFIED_FILES = {
 }
 # Globals the addon only uses when the game has them: checked in that game only.
 GAME_ONLY = {"RegionalUniqueNamesEnabled": "Forever"}
+# Game strings (GlobalStrings) that no Blizzard code names, checked in both games' GlobalStrings table on wago.tools
+# (12.1.5.70961 and 1.60.1.71139): "%s dies, you gain %d experience." in both.
+VERIFIED_GLOBALS = {"COMBATLOG_XPGAIN_FIRSTPERSON"}
 
 
 def sources_root():
@@ -126,7 +129,7 @@ def check_api(sources, used):
         for name in sorted(used["globals"]):
             if GAME_ONLY.get(name, game) != game:
                 continue
-            if name not in identifiers:
+            if name not in identifiers and name not in VERIFIED_GLOBALS:
                 problems += 1
                 print(f"  API   {game}: {name} doesn't appear anywhere in Blizzard's UI code")
         for name in sorted(used["templates"]):

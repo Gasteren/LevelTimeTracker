@@ -11,7 +11,7 @@ local format = string.format
 
 UI.ARROW = "\194\187" -- », between a level and the next (the game's fonts have no arrow)
 UI.DOT = "\194\183" -- ·
-UI.WIDTH, UI.HEIGHT = 720, 470
+UI.WIDTH, UI.HEIGHT = 720, 500
 
 UI.pages = {}
 UI.byId = {}
@@ -140,7 +140,8 @@ end
 local TICK = 0.5
 
 local function build()
-	frame = W.Window("LevelTimeTrackerFrame", ns.title, UI.WIDTH, UI.HEIGHT, { sound = true })
+	-- A little below the centre, so it opens clear of the mini tracker at the top of the screen.
+	frame = W.Window("LevelTimeTrackerFrame", ns.title, UI.WIDTH, UI.HEIGHT, { sound = true, y = -30 })
 	frame.content = CreateFrame("Frame", nil, frame)
 	frame.content:SetPoint("TOPLEFT", 14, -30)
 	frame.content:SetPoint("BOTTOMRIGHT", -14, 14)
@@ -289,4 +290,64 @@ end
 -- Row spacing that leaves room for the small font as it really is (UI addons often make fonts bigger).
 function UI.Pitch(fs, minimum)
 	return math.max(minimum or 18, W.LineHeight(fs) + 6)
+end
+
+-- "about 37 kills or 9 quests" ("37 kills or 9 quests" when short), from Sources:ToGo; nil without either.
+function UI.ToGoText(kills, quests, short)
+	local parts = {}
+	if kills then
+		parts[#parts + 1] = Data.Kills(kills)
+	end
+	if quests then
+		parts[#parts + 1] = Data.Quests(quests)
+	end
+	if #parts == 0 then
+		return nil
+	end
+	local text = table.concat(parts, " " .. L["or"] .. " ")
+	return short and text or format(L["about %s"], text)
+end
+
+-- "23 kills (62%), 4 quests (35%)": the kills and quests of a level (or a tally, or Data.Stats) and the share of its XP
+-- each gave; nil when nothing was counted.
+function UI.FromText(e)
+	local split = Data.Split(e)
+	if not split then
+		return nil
+	end
+	local parts = {}
+	local kills, quests = tonumber(e.kills) or 0, tonumber(e.quests) or 0
+	if kills > 0 then
+		parts[#parts + 1] = Data.Kills(kills) .. C(COLOR.grey, " (" .. U.Percent(split.killShare) .. ")")
+	end
+	if quests > 0 then
+		parts[#parts + 1] = Data.Quests(quests) .. C(COLOR.grey, " (" .. U.Percent(split.questShare) .. ")")
+	end
+	if #parts == 0 then
+		return C(COLOR.grey, L["no kills or quests yet"])
+	end
+	return table.concat(parts, ", ")
+end
+
+-- Tooltip lines for where a level's XP came from (lines: the list to add them to).
+function UI.SplitLines(lines, e)
+	local split = Data.Split(e)
+	if not split then
+		return
+	end
+	local function line(label, count, xp, share)
+		local text = format("%s XP (%s)", U.Number(xp), U.Percent(share))
+		if count then
+			text = U.Number(count) .. "  " .. UI.DOT .. "  " .. text
+		end
+		lines[#lines + 1] = { label, text }
+	end
+	line(L["Kills"], tonumber(e.kills) or 0, split.kill, split.killShare)
+	line(L["Quests"], tonumber(e.quests) or 0, split.quest, split.questShare)
+	if split.other > 0 then
+		line(L["Other XP"], nil, split.other, split.otherShare)
+	end
+	if e.partial or (tonumber(e.from) or 0) > 0 or (tonumber(e.missed) or 0) > 0 then
+		lines[#lines + 1] = C(COLOR.grey, L["Counted from part way into the level: some of its kills and quests aren't in here."])
+	end
 end
