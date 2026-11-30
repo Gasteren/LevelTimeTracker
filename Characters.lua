@@ -45,7 +45,7 @@ local COLUMNS = {
 	},
 	{
 		key = "leveling", label = L["Time leveling"], width = 112, justify = "RIGHT", defaultDesc = true,
-		tip = L["All timed levels together."],
+		tip = L["All timed levels together, without the time you paused."],
 		get = function(c)
 			local s = statsOf(c)
 			return s.count > 0 and U.Duration(s.total) or C(COLOR.grey, "-")
@@ -114,6 +114,12 @@ local function charTip(c, row)
 	if s.count > 0 then
 		lines[#lines + 1] = { L["Levels timed"], tostring(s.count) }
 		lines[#lines + 1] = { L["Time leveling"], U.DurationLong(s.total) }
+		if s.paused >= 1 then
+			lines[#lines + 1] = { L["Time paused"], U.DurationLong(s.paused) }
+		end
+	end
+	-- Levels paused from start to end have no leveling time to rank.
+	if s.fastest then
 		lines[#lines + 1] = { L["Fastest level"], format("%s (%d)", U.Duration(s.fastest.t), s.fastest.level) }
 		lines[#lines + 1] = { L["Slowest level"], format("%s (%d)", U.Duration(s.slowest.t), s.slowest.level) }
 	end

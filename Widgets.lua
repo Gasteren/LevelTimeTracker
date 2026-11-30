@@ -12,6 +12,7 @@ W.windows = {}
 W.GOLD = { 1, 0.82, 0 }
 W.XP = { 0.58, 0, 0.55 } -- the game's experience bar
 W.RESTED = { 0, 0.39, 0.88 }
+W.PAUSED = { 0.5, 0.5, 0.5 } -- time paused, on the pace bars
 
 ---------------------------------------------------------------------------
 -- Sounds
@@ -377,13 +378,20 @@ end
 
 -- A tooltip with the title and the text (nothing shows for a frame without text).
 function W.AttachTooltip(frame, title, text, anchor)
-	frame.tipTitle, frame.tipText = title, text
+	frame.tipTitle, frame.tipText, frame.tipAnchor = title, text, anchor
 	frame:HookScript("OnEnter", function(self)
 		if self.tipText then
 			W.ShowTip(self, self.tipTitle, self.tipText, anchor)
 		end
 	end)
 	frame:HookScript("OnLeave", W.HideTip)
+end
+
+-- After a click changed what a button's tooltip says: the new text, if its tooltip is up.
+function W.RefreshTip(frame)
+	if GameTooltip and GameTooltip:IsOwned(frame) and frame.tipText then
+		W.ShowTip(frame, frame.tipTitle, frame.tipText, frame.tipAnchor)
+	end
 end
 
 ---------------------------------------------------------------------------
@@ -754,14 +762,22 @@ function W.PaceBar(parent, height)
 	local bar = CreateFrame("StatusBar", nil, parent)
 	bar:SetHeight(height or 6)
 	bar:SetStatusBarTexture(BAR_FILL)
+	bar:GetStatusBarTexture():SetDrawLayer("BORDER", 1)
 	bar:SetMinMaxValues(0, 1)
 	bar:SetValue(0)
 	bar.track = bar:CreateTexture(nil, "BACKGROUND")
 	bar.track:SetAllPoints()
 	bar.track:SetColorTexture(0, 0, 0, 0.35)
 
-	-- value of longest, in the theme's bar colour unless r, g, b are given.
-	function bar:SetPace(value, longest, r, g, b)
+	-- The time paused: a grey part after the fill.
+	bar.extra = bar:CreateTexture(nil, "BORDER", nil, 0)
+	bar.extra:SetTexture(BAR_FILL)
+	bar.extra:SetPoint("TOPLEFT")
+	bar.extra:SetPoint("BOTTOMLEFT")
+	bar.extra:Hide()
+
+	-- value of longest, in the theme's bar colour unless r, g, b are given; then `paused` more, in grey.
+	function bar:SetPace(value, longest, r, g, b, paused)
 		if not r then
 			local c = W.theme.bar or BLUE
 			r, g, b = c[1], c[2], c[3]
@@ -769,7 +785,17 @@ function W.PaceBar(parent, height)
 		self:SetMinMaxValues(0, max(1, longest or 1))
 		self:SetValue(max(0, value or 0))
 		self:SetStatusBarColor(r, g, b)
+		self.extraAmount = paused
+		if paused and paused > 0 then
+			local c = W.PAUSED
+			self.extra:SetVertexColor(c[1], c[2], c[3], 0.9)
+			self.extra:Show()
+			layoutExtra(self)
+		else
+			self.extra:Hide()
+		end
 	end
+	bar:SetScript("OnSizeChanged", layoutExtra)
 	return bar
 end
 

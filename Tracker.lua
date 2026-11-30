@@ -22,12 +22,18 @@ local ANNOUNCE_WAIT = 5
 -- Level-ups this close together are levels gained at once: one line in chat.
 local MERGE = 0.3
 
+Tracker.RELOAD_GRACE, Tracker.RECENT = RELOAD_GRACE, RECENT
+
+-- paused: seconds paused this session (Pause.lua), pausedXP: XP gained while paused, pauses: { start, stop } of the
+-- paused stretches of the last 10 minutes; gains and killTimes: { time, XP } of the last 10 minutes.
 local function newSession()
-	return { start = GetTime(), xp = 0, levels = 0, kills = 0, quests = 0, gains = {}, killTimes = {} }
+	return { start = GetTime(), xp = 0, levels = 0, kills = 0, quests = 0, paused = 0, pausedXP = 0, pauses = {},
+		gains = {}, killTimes = {} }
 end
 
 Tracker.level = 0
-Tracker.session = { start = 0, xp = 0, levels = 0, kills = 0, quests = 0, gains = {}, killTimes = {} }
+Tracker.session = { start = 0, xp = 0, levels = 0, kills = 0, quests = 0, paused = 0, pausedXP = 0, pauses = {},
+	gains = {}, killTimes = {} }
 Tracker.xp = { cur = 0, max = 0, level = 0 }
 
 local function readXP()
@@ -207,6 +213,15 @@ function Tracker:Played()
 	return self.char and self.char.played
 end
 
+-- Seconds spent leveling on this level: its time without the time paused (it stands still while paused).
+function Tracker:LevelingTime()
+	local t = self:LevelTime()
+	if not t then
+		return nil
+	end
+	return max(0, t - ns.Pause:LevelPaused())
+end
+
 function Tracker:Synced()
 	return self.sync ~= nil
 end
@@ -225,13 +240,20 @@ function Tracker:SessionTime()
 	return max(0, GetTime() - self.session.start)
 end
 
--- XP per hour this session (nil while there is too little to go on).
+-- Seconds of this session spent leveling: without the time paused.
+function Tracker:ActiveTime()
+	return max(0, self:SessionTime() - ns.Pause:SessionPaused())
+end
+
+-- XP per hour of leveling this session (nil while there is too little to go on): time paused and the XP gained
+-- meanwhile don't count.
 function Tracker:Rate()
-	local t = self:SessionTime()
-	if t < MIN_RATE_TIME or self.session.xp <= 0 then
+	local t = self:ActiveTime()
+	local xp = self.session.xp - (self.session.pausedXP or 0)
+	if t < MIN_RATE_TIME or xp <= 0 then
 		return nil
 	end
-	return self.session.xp / t * 3600
+	return xp / t * 3600
 end
 
 -- Seconds to the next level at this session's pace.
@@ -265,6 +287,17 @@ function Tracker:Recent(list, value)
 	end
 end
 
+-- The XP of the kill or quest that ended a pause, counted as gained while paused because it came in a moment before
+-- the game said what it was for: leveling XP after all.
+function Tracker:Unpaused(xp)
+	local s = self.session
+	local moved = min(tonumber(xp) or 0, s.pausedXP or 0)
+	if moved > 0 then
+		s.pausedXP = s.pausedXP - moved
+		self:Recent("gains", moved)
+	end
+end
+
 -- A kill or quest this session.
 function Tracker:Counted(kind)
 	local s = self.session
@@ -274,10 +307,12 @@ function Tracker:Counted(kind)
 	end
 end
 
--- The pace right now: XP and kills per hour over the last 10 minutes (the session, while it is shorter); nil early on.
+-- The pace right now: XP and kills per hour of leveling over the last 10 minutes (the session, while it is shorter;
+-- time paused doesn't count); nil early on.
 function Tracker:RecentRates()
 	local span = min(RECENT, self:SessionTime())
-	if span < MIN_RATE_TIME then
+	local active = span - ns.Pause:PausedWithin(span)
+	if active < MIN_RATE_TIME then
 		return nil
 	end
 	local now, xp, kills = GetTime(), 0, 0
@@ -291,12 +326,12 @@ function Tracker:RecentRates()
 			kills = kills + 1
 		end
 	end
-	return xp / span * 3600, kills / span * 3600
+	return xp / active * 3600, kills / active * 3600
 end
 
--- Kills per hour this session (nil early on, or without kills).
+-- Kills per hour of leveling this session (nil early on, or without kills).
 function Tracker:KillRate()
-	local t = self:SessionTime()
+	local t = self:ActiveTime()
 	if t < MIN_RATE_TIME or self.session.kills <= 0 then
 		return nil
 	end
@@ -333,8 +368,14 @@ function Tracker:OnXP()
 	s.cur, s.max = cur, maxXP
 	self.char.xpCur, self.char.xpMax = cur, maxXP
 	if gained > 0 then
-		self.session.xp = self.session.xp + gained
-		self:Recent("gains", gained)
+		local session = self.session
+		session.xp = session.xp + gained
+		-- XP while paused (gathering, a low-level quest) isn't the pace of leveling.
+		if ns.Pause:On() then
+			session.pausedXP = (session.pausedXP or 0) + gained
+		else
+			self:Recent("gains", gained)
+		end
 		ns:Fire("XP_GAINED", parts)
 	end
 	ns:Fire("XP")
@@ -353,10 +394,18 @@ function Tracker:Announce(old, new)
 	local msg, ending
 	if Data.Timed(e) then
 		local took = C(COLOR.white, U.DurationLong(e.t))
-		-- The kills and quests of the level (counted from its start).
+		local notes = {}
+		-- The time paused, and the kills and quests of the level (counted from its start).
+		local paused = Data.Paused(e)
+		if paused then
+			notes[#notes + 1] = format(L["%s leveling + %s paused"], U.Duration(e.t - paused), U.Duration(paused))
+		end
 		local counts = new - old == 1 and type(e.xp) == "number" and not e.partial and Data.CountText(e.kills, e.quests)
 		if counts and counts ~= "" then
-			took = took .. " (" .. counts .. ")"
+			notes[#notes + 1] = counts
+		end
+		if #notes > 0 then
+			took = took .. " (" .. table.concat(notes, "; ") .. ")"
 		end
 		local diff = ns.S.compare and new - old == 1 and Data.Change(c, old)
 		if diff and abs(diff) >= 1 then
@@ -479,7 +528,7 @@ function Tracker:Enable()
 	-- A record from before characters had a GUID, of a deleted character whose name a new one took: start over.
 	if not c.guid and c.level and (level < c.level or (c.class and classFile and c.class ~= classFile)) then
 		c.levels, c.first, c.played, c.levelPlayed, c.playedAt, c.session = {}, nil, nil, nil, nil, nil
-		c.tally, c.lastKills, c.lastQuests, c.xpCur = nil, nil, nil, nil
+		c.tally, c.lastKills, c.lastQuests, c.xpCur, c.pause = nil, nil, nil, nil, nil
 	end
 	-- The XP when the character was last seen here (XP gained since then wasn't counted).
 	self.loginXP = { level = c.level, cur = c.xpCur }
@@ -547,6 +596,7 @@ function Tracker:OnEnteringWorld(_, isReloadingUi)
 		s.start = GetTime() - (tonumber(saved.elapsed) or 0) - away
 		s.xp, s.levels = tonumber(saved.xp) or 0, tonumber(saved.levels) or 0
 		s.kills, s.quests = tonumber(saved.kills) or 0, tonumber(saved.quests) or 0
+		s.paused, s.pausedXP = tonumber(saved.paused) or 0, tonumber(saved.pausedXP) or 0
 		-- The last 10 minutes, saved as seconds before logging out.
 		for _, list in ipairs({ "gains", "killTimes" }) do
 			for _, e in ipairs(type(saved[list]) == "table" and saved[list] or {}) do
@@ -556,8 +606,15 @@ function Tracker:OnEnteringWorld(_, isReloadingUi)
 				end
 			end
 		end
+		for _, e in ipairs(type(saved.pauses) == "table" and saved.pauses or {}) do
+			local from, to = tonumber(e[1]), tonumber(e[2])
+			if from and to and to + away <= RECENT then
+				s.pauses[#s.pauses + 1] = { GetTime() - away - from, GetTime() - away - to }
+			end
+		end
 		self.session = s
 	end
+	ns.Pause:Continue(isReloadingUi)
 	if isReloadingUi and c.playedAt and c.played and c.levelPlayed and t - c.playedAt < RELOAD_GRACE then
 		local away = max(0, t - c.playedAt)
 		self:SetSync(c.played + away, c.levelPlayed + away)
@@ -578,6 +635,8 @@ function Tracker:OnLogout()
 	if not c then
 		return
 	end
+	-- The paused time so far goes into the level and the session first.
+	ns.Pause:OnLogout()
 	local stamp = ns.Now()
 	c.lastSeen = stamp
 	if self.sync then
@@ -594,6 +653,14 @@ function Tracker:OnLogout()
 		end
 		return out
 	end
+	local pauses = {}
+	for _, e in ipairs(s.pauses) do
+		local stop = e[2] or now
+		if now - stop <= RECENT then
+			pauses[#pauses + 1] = { floor(now - e[1] + 0.5), floor(now - stop + 0.5) }
+		end
+	end
 	c.session = { xp = s.xp, levels = s.levels, kills = s.kills, quests = s.quests,
-		elapsed = floor(self:SessionTime() + 0.5), savedAt = stamp, gains = ages(s.gains), killTimes = ages(s.killTimes) }
+		elapsed = floor(self:SessionTime() + 0.5), savedAt = stamp, gains = ages(s.gains), killTimes = ages(s.killTimes),
+		paused = floor(s.paused + 0.5), pausedXP = s.pausedXP, pauses = pauses }
 end

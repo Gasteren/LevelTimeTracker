@@ -169,7 +169,8 @@ end
 local ADDON_GLOBALS = {
 	LevelTimeTracker = true, LevelTimeTrackerDB = true, SLASH_LEVELTIMETRACKER1 = true, SLASH_LEVELTIMETRACKER2 = true,
 	BINDING_HEADER_LEVELTIMETRACKER = true, BINDING_NAME_LEVELTIMETRACKER_TOGGLE = true,
-	BINDING_NAME_LEVELTIMETRACKER_MINI = true, LevelTimeTracker_OnAddonCompartmentClick = true,
+	BINDING_NAME_LEVELTIMETRACKER_MINI = true, BINDING_NAME_LEVELTIMETRACKER_PAUSE = true,
+	LevelTimeTracker_OnAddonCompartmentClick = true,
 	LevelTimeTracker_OnAddonCompartmentEnter = true, LevelTimeTracker_OnAddonCompartmentLeave = true,
 }
 -- Saved variables are nil until the game loads them; the addon may read them first. RegionalUniqueNamesEnabled is

@@ -4,8 +4,10 @@
 --                 played = /played in total at that moment, zone = where, skipped = true (no time on it),
 --                 legacy = true (recorded by Level Time Tracker 1.x, which only kept the time),
 --                 xp = XP counted on the level, kills, killXP, quests, questXP = where it came from (since 2.1),
---                 partial = true (counted from part way into the level) }
+--                 partial = true (counted from part way into the level),
+--                 paused = seconds of t the player paused: time apart from leveling (since 2.2) }
 --   tally[n] = the same counts for the level in progress (Sources.lua); lastKills, lastQuests = XP of the last ones
+--   pause = the pause button's state (Pause.lua)
 local ADDON, ns = ...
 local L, U = ns.L, ns.U
 
@@ -291,7 +293,7 @@ function Data.Levels(c)
 		if lvl and type(e) == "table" then
 			list[#list + 1] = { level = lvl, t = e.t, at = e.at, played = e.played, zone = e.zone, skipped = e.skipped,
 				legacy = e.legacy, xp = e.xp, kills = e.kills, killXP = e.killXP, quests = e.quests, questXP = e.questXP,
-				partial = e.partial }
+				partial = e.partial, paused = e.paused }
 		end
 	end
 	table.sort(list, function(a, b)
@@ -305,22 +307,51 @@ function Data.Timed(e)
 	return e ~= nil and not e.skipped and e.t ~= nil and e.t > 0
 end
 
--- count, total, average, fastest/slowest { level, t }, the highest timed level and how many levels have no time; and
--- over the levels whose kills and quests were counted: counted, xp, kills, killXP, quests, questXP.
+-- Seconds of a level's time the player paused (whole seconds, at most its time), or nil.
+function Data.Paused(e)
+	if not Data.Timed(e) then
+		return nil
+	end
+	local p = tonumber(e.paused)
+	if not p or p < 1 then
+		return nil
+	end
+	return min(floor(p + 0.5), e.t)
+end
+
+-- A level's time spent leveling: its time without the time paused (nil without a time).
+function Data.LevelingTime(e)
+	if not Data.Timed(e) then
+		return nil
+	end
+	return e.t - (Data.Paused(e) or 0)
+end
+
+-- Over the levels with a time: count, total and average leveling time, fastest/slowest { level, t } by leveling time,
+-- paused (all their paused time), longest (the longest time with the paused part, for bars) and the highest timed
+-- level; how many levels were skipped or have no time; and over the levels whose kills and quests were counted:
+-- counted, xp, kills, killXP, quests, questXP.
 function Data.Stats(c)
-	local s = { count = 0, total = 0, skipped = 0, untracked = 0, counted = 0, xp = 0, kills = 0, killXP = 0, quests = 0,
-		questXP = 0 }
+	local s = { count = 0, total = 0, ranked = 0, paused = 0, longest = 0, skipped = 0, untracked = 0, counted = 0, xp = 0,
+		kills = 0, killXP = 0, quests = 0, questXP = 0 }
 	for lvl, e in pairs(c and c.levels or {}) do
 		lvl = tonumber(lvl)
 		if lvl and type(e) == "table" then
 			if Data.Timed(e) then
+				local t = Data.LevelingTime(e)
 				s.count = s.count + 1
-				s.total = s.total + e.t
-				if not s.fastest or e.t < s.fastest.t or (e.t == s.fastest.t and lvl < s.fastest.level) then
-					s.fastest = { level = lvl, t = e.t }
-				end
-				if not s.slowest or e.t > s.slowest.t or (e.t == s.slowest.t and lvl < s.slowest.level) then
-					s.slowest = { level = lvl, t = e.t }
+				s.total = s.total + t
+				s.paused = s.paused + (Data.Paused(e) or 0)
+				s.longest = max(s.longest, e.t)
+				-- A level paused from start to end has no leveling time to rank.
+				if t >= 1 then
+					s.ranked = s.ranked + 1
+					if not s.fastest or t < s.fastest.t or (t == s.fastest.t and lvl < s.fastest.level) then
+						s.fastest = { level = lvl, t = t }
+					end
+					if not s.slowest or t > s.slowest.t or (t == s.slowest.t and lvl < s.slowest.level) then
+						s.slowest = { level = lvl, t = t }
+					end
 				end
 				s.top = max(s.top or 0, lvl)
 			elseif e.skipped then
@@ -336,7 +367,7 @@ function Data.Stats(c)
 			end
 		end
 	end
-	s.average = s.count > 0 and s.total / s.count or nil
+	s.average = s.ranked > 0 and s.total / s.ranked or nil
 	return s
 end
 
@@ -379,11 +410,11 @@ function Data.Split(e)
 		questShare = quest / total, otherShare = other / total }
 end
 
--- How much longer (+) or shorter (-) level n took than level n - 1, when both have a time.
+-- How much longer (+) or shorter (-) level n took than level n - 1, in leveling time, when both have one.
 function Data.Change(c, level)
-	local e, prev = c.levels[level], c.levels[level - 1]
-	if Data.Timed(e) and Data.Timed(prev) then
-		return e.t - prev.t
+	local a, b = Data.LevelingTime(c.levels[level]), Data.LevelingTime(c.levels[level - 1])
+	if a and b and a >= 1 and b >= 1 then
+		return a - b
 	end
 end
 

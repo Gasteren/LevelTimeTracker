@@ -13,6 +13,10 @@ UI.ARROW = "\194\187" -- », between a level and the next (the game's fonts have
 UI.DOT = "\194\183" -- ·
 UI.WIDTH, UI.HEIGHT = 720, 500
 
+-- The pause button's tooltips (Overview and the mini tracker).
+UI.PAUSE_TIP = L["For time that isn't leveling: waiting for friends, crafting, fishing and the like. It counts apart from your leveling time, until you resume or a kill or a quest gives you XP."]
+UI.RESUME_TIP = L["Back to leveling: the time counts as leveling time again."]
+
 UI.pages = {}
 UI.byId = {}
 UI.panels = {}
@@ -58,6 +62,8 @@ function UI.ClockState()
 		return L["Max level"], "green", L["This character is at max level: there is nothing more to time."]
 	elseif not T:Synced() then
 		return L["Reading /played..."], "orange", L["Level Time Tracker asked the game for /played and waits for the answer. The time on this level shows as soon as it comes in."]
+	elseif ns.Pause:On() then
+		return format(L["Paused %s"], U.Duration(ns.Pause:Current())), "orange", L["The time counts apart from your leveling while you're paused. A kill or a quest that gives XP ends the pause, as does Resume."]
 	elseif T:XPDisabled() then
 		return L["Experience is off"], "orange", L["You turned off experience gain. The clock keeps running, as /played does."]
 	end
@@ -232,7 +238,7 @@ function UI.ShowLevels(key)
 	UI.Show("levels")
 end
 
-for _, message in ipairs({ "LEVEL_UP", "PLAYED", "DATA_CHANGED", "THEME_CHANGED" }) do
+for _, message in ipairs({ "LEVEL_UP", "PLAYED", "DATA_CHANGED", "THEME_CHANGED", "PAUSE" }) do
 	ns:On(message, function()
 		UI.Refresh()
 	end)

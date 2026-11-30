@@ -5,4 +5,7 @@
 	<Binding name="LEVELTIMETRACKER_MINI" category="ADDONS">
 		if LevelTimeTracker and LevelTimeTracker.ToggleMini then LevelTimeTracker.ToggleMini() end
 	</Binding>
+	<Binding name="LEVELTIMETRACKER_PAUSE" category="ADDONS">
+		if LevelTimeTracker and LevelTimeTracker.TogglePause then LevelTimeTracker.TogglePause() end
+	</Binding>
 </Bindings>

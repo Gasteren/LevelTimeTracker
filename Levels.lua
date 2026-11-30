@@ -6,7 +6,7 @@ local W, Data, UI = ns.W, ns.Data, ns.UI
 local format, floor, max = string.format, math.floor, math.max
 
 local function timed(item)
-	return Data.Timed(item) and item.t or nil
+	return Data.LevelingTime(item)
 end
 
 -- A level's kills or quests: blank before they were counted (version 2.1), grey when counted from part way in.
@@ -32,26 +32,27 @@ local COLUMNS = {
 	},
 	{
 		key = "time", label = L["Time"], width = 84, justify = "RIGHT", defaultDesc = true,
-		tip = L["How long the level took, counted like /played."],
+		tip = L["How long the level took, counted like /played, without the time you paused (the grey part of its bar)."],
 		get = function(item)
 			if item.skipped then
 				return L["skipped"], 0.6, 0.6, 0.6
 			elseif not Data.Timed(item) then
 				return L["not timed"], 0.6, 0.6, 0.6
 			end
+			local t = Data.LevelingTime(item)
 			local s = UI.levelStats
-			if s and s.count > 2 and s.fastest and item.level == s.fastest.level then
-				return U.Duration(item.t), 0.25, 1, 0.25
-			elseif s and s.count > 2 and s.slowest and item.level == s.slowest.level then
-				return U.Duration(item.t), 1, 0.5, 0.25
+			if s and s.ranked > 2 and s.fastest and item.level == s.fastest.level then
+				return U.Duration(t), 0.25, 1, 0.25
+			elseif s and s.ranked > 2 and s.slowest and item.level == s.slowest.level then
+				return U.Duration(t), 1, 0.5, 0.25
 			end
-			return U.Duration(item.t)
+			return U.Duration(t)
 		end,
 		sortValue = timed,
 	},
 	{
 		key = "pace", label = L["Compared"], fill = true,
-		tip = L["The bar is the level's time next to the slowest level shown. The fastest level is green, the slowest orange."],
+		tip = L["The bar is the level's time next to the longest level shown, with the time you paused in grey. The fastest level is green, the slowest orange."],
 		get = function()
 			return ""
 		end,
@@ -118,15 +119,16 @@ local function decorate(row, item, list)
 	bar:SetPoint("LEFT", row, "LEFT", x + 8, 0)
 	bar:SetWidth(max(1, w - 16))
 	local s = UI.levelStats
-	local longest = s and s.slowest and s.slowest.t or 0
-	local t = Data.Timed(item) and item.t or 0
-	if s and s.count > 2 and t > 0 and item.level == s.fastest.level then
-		bar:SetPace(t, longest, 0.2, 0.75, 0.2)
-	elseif s and s.count > 2 and t > 0 and item.level == s.slowest.level then
-		bar:SetPace(t, longest, 0.9, 0.45, 0.1)
-	else
-		bar:SetPace(t, longest)
+	local longest = s and s.longest or 0
+	local t = Data.LevelingTime(item) or 0
+	-- The fastest level in green, the slowest in orange, the rest in the theme's colour.
+	local r, g, b
+	if s and s.ranked > 2 and t > 0 and s.fastest and item.level == s.fastest.level then
+		r, g, b = 0.2, 0.75, 0.2
+	elseif s and s.ranked > 2 and t > 0 and s.slowest and item.level == s.slowest.level then
+		r, g, b = 0.9, 0.45, 0.1
 	end
+	bar:SetPace(t, longest, r, g, b, Data.Paused(item))
 end
 
 local function create(panel)
@@ -171,7 +173,12 @@ local function refresh(panel)
 	if s.count > 0 then
 		parts[#parts + 1] = format(s.count == 1 and L["%d level timed"] or L["%d levels timed"], s.count)
 		parts[#parts + 1] = format(L["%s in total"], U.Duration(s.total))
-		parts[#parts + 1] = format(L["%s on average"], U.Duration(s.average))
+		if s.average then
+			parts[#parts + 1] = format(L["%s on average"], U.Duration(s.average))
+		end
+		if s.paused >= 1 then
+			parts[#parts + 1] = format(L["%s paused"], U.Duration(s.paused))
+		end
 	end
 	if s.skipped > 0 then
 		parts[#parts + 1] = format(L["%d skipped"], s.skipped)

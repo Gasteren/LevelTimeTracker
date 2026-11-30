@@ -141,6 +141,8 @@ function Sources:Report(kind, xp)
 		end)
 	end
 	done()
+	-- Whether its XP came in before it.
+	return report.left <= 0
 end
 
 -- XP came in: parts = { { level, xp }, ... }, the level it finished first. A kill's or quest's XP comes in one update:
@@ -280,14 +282,24 @@ function Sources:Kill(xp)
 	-- Rested XP doubles a kill's XP while it lasts: the kill is remembered without it.
 	remember(T.char, "lastKills", xp - min(floor(xp / 2), rested))
 	T:Counted("kills")
-	self:Report("kill", xp)
+	local early = self:Report("kill", xp)
+	ns:Fire("SOURCE", "kill", xp, false, early)
 end
+
+-- A quest worth less than this share of your last quests is small: a low-level one, turned in for completeness. It
+-- doesn't end a pause, and one turned in while paused doesn't count for the quests to go.
+local SMALL_QUEST = 0.25
 
 function Sources:Quest(xp)
 	local T = ns.Tracker
-	remember(T.char, "lastQuests", xp)
+	local usual = average(T.char.lastQuests)
+	local small = usual ~= nil and xp < usual * SMALL_QUEST
+	if not (small and ns.Pause:On()) then
+		remember(T.char, "lastQuests", xp)
+	end
 	T:Counted("quests")
-	self:Report("quest", xp)
+	local early = self:Report("quest", xp)
+	ns:Fire("SOURCE", "quest", xp, small, early)
 end
 
 -- About how many kills and how many quests the rest of this level takes, at the XP of the last ones (rested XP doubles
