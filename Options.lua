@@ -53,9 +53,10 @@ function Options.ResetCharacter()
 	end
 	c.levels = {}
 	c.first = { level = T.level, at = ns.Now() }
-	-- Kills and quests count again from here.
+	-- Kills and quests count again from here, and a pause ends.
 	c.tally = nil
 	ns.Sources:Start()
+	ns.Pause:Reset()
 	ns:Fire("DATA_CHANGED", T.key)
 	ns.Print(L["Every level time of this character is gone. Timing starts again from level %d."], T.level)
 end
@@ -136,7 +137,7 @@ local function create(panel)
 	panel.reset = W.Button(panel, L["Reset this character"], nil, Options.ConfirmReset,
 		L["Deletes the level times of the character you are playing (asks first)."])
 	panel.reset:SetPoint("TOPLEFT", x2, y - 26)
-	panel.about = W.Text(panel, L["Level Time Tracker keeps the level times of all your characters on this account. The window and the mini tracker can also have keys of their own: see the game's key bindings, under AddOns."], 320, "GameFontHighlightSmall")
+	panel.about = W.Text(panel, L["Level Time Tracker keeps the level times of all your characters on this account. The window, the mini tracker and the pause can also have keys of their own: see the game's key bindings, under AddOns."], 320, "GameFontHighlightSmall")
 	panel.about:SetPoint("TOPLEFT", x2, y - 60)
 
 	-- The slash commands, for reference.
@@ -145,11 +146,12 @@ local function create(panel)
 	box:SetPoint("BOTTOMLEFT", x1, 0)
 	box:SetWidth(330)
 	box.rows = {}
+	local pitch = 16
 	for i, cmd in ipairs(ns.COMMANDS or {}) do
 		local row = CreateFrame("Frame", nil, box)
-		row:SetHeight(18)
-		row:SetPoint("TOPLEFT", 12, -10 - (i - 1) * 18)
-		row:SetPoint("TOPRIGHT", -12, -10 - (i - 1) * 18)
+		row:SetHeight(pitch)
+		row:SetPoint("TOPLEFT", 12, -10 - (i - 1) * pitch)
+		row:SetPoint("TOPRIGHT", -12, -10 - (i - 1) * pitch)
 		row.cmd = W.Label(row, cmd[1] ~= "" and ("/ltt " .. cmd[1]) or "/ltt", "GameFontHighlightSmall")
 		row.cmd:SetPoint("LEFT")
 		row.text = W.OneLine(W.Label(row, cmd[2], "GameFontDisableSmall"))

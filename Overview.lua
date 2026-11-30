@@ -87,6 +87,21 @@ local function buildBanner(panel)
 	return b
 end
 
+-- Pause or Resume on the "This level" box (not at max level: there is nothing to pause).
+local function refreshPause(box)
+	local b = box.pause
+	if ns.Tracker:AtMax() then
+		b:Hide()
+		return
+	end
+	local paused = ns.Pause:On()
+	b:SetText(paused and L["Resume"] or L["Pause"])
+	b:SetWidth(floor(b:GetFontString():GetStringWidth() + 4))
+	b.tipTitle = paused and L["Resume"] or L["Pause"]
+	b.tipText = paused and UI.RESUME_TIP or UI.PAUSE_TIP
+	b:Show()
+end
+
 local function buildThisLevel(panel)
 	local box = W.Box(panel, L["This level"])
 	box:SetPoint("TOPLEFT", 0, -(2 + BANNER_H + GAP))
@@ -109,12 +124,19 @@ local function buildThisLevel(panel)
 	for i = 1, 6 do
 		box.rows[i] = UI.StatRow(box, "")
 	end
+	-- Pause / Resume, on the box's title line.
+	box.pause = W.TextButton(box, L["Pause"], function(self)
+		ns.Pause:Toggle()
+		refreshPause(box)
+		W.RefreshTip(self)
+	end, UI.PAUSE_TIP)
+	box.pause:SetPoint("BOTTOMRIGHT", box, "TOPRIGHT", -6, 0)
 	return box
 end
 
 -- The rows of the "This level" box while leveling, and at max level: label (%d: the level), tooltip.
 local LEVELING_ROWS = {
-	{ L["Time on this level"], L["Counted like /played: all the time you are logged in on this character since you reached this level."] },
+	{ L["Time on this level"], L["Counted like /played: all the time you are logged in on this character since you reached this level, without the time you paused (shown apart)."] },
 	{ L["XP to go"], L["And about how many kills or quests that is, at the XP of your last ones. Rested XP doubles the XP of kills while it lasts."] },
 	{ L["Next level in"], L["At the pace of this session (the XP per hour)."] },
 	{ L["XP from"], L["The kills and quests of this level, and the share of its XP each gave. The rest came from exploring, gathering and the like."] },
@@ -144,11 +166,11 @@ local function buildSession(panel, top)
 	box:SetPoint("BOTTOMLEFT", 0, 0)
 	box:SetWidth(LEFT_W)
 	box.rows = {
-		UI.StatRow(box, L["Session length"], L["Since you logged in (a /reload doesn't start a new session)."]),
+		UI.StatRow(box, L["Session length"], L["Since you logged in (a /reload doesn't start a new session), and how much of it you paused."]),
 		UI.StatRow(box, L["XP gained"], L["The XP of this session, and the levels it gave."]),
-		UI.StatRow(box, L["XP per hour"], L["The XP of this session, per hour of it."]),
+		UI.StatRow(box, L["XP per hour"], L["The XP of this session, per hour of leveling (time paused doesn't count)."]),
 		UI.StatRow(box, L["Kills and quests"], L["The kills that gave XP this session (and how many per hour), and the quests turned in for XP."]),
-		UI.StatRow(box, L["Last 10 minutes"], L["Your pace right now: the XP and the kills of the last 10 minutes, per hour."]),
+		UI.StatRow(box, L["Last 10 minutes"], L["Your pace right now: the XP and the kills of the last 10 minutes, per hour (time paused doesn't count)."]),
 		UI.StatRow(box, L["Played in total"], L["All the time on this character, as /played says."]),
 	}
 	return box
@@ -216,10 +238,10 @@ local function buildRecords(panel, top)
 	box:SetPoint("TOPLEFT", LEFT_W + 12, -top)
 	box:SetPoint("BOTTOMRIGHT", 0, 0)
 	box.rows = {
-		UI.StatRow(box, L["Fastest level"]),
-		UI.StatRow(box, L["Slowest level"]),
-		UI.StatRow(box, L["Average level"], L["The average of the levels with a time (levels skipped at once don't count)."]),
-		UI.StatRow(box, L["Time spent leveling"], L["All timed levels together."]),
+		UI.StatRow(box, L["Fastest level"], L["By leveling time: a level's time without the time you paused."]),
+		UI.StatRow(box, L["Slowest level"], L["By leveling time: a level's time without the time you paused."]),
+		UI.StatRow(box, L["Average level"], L["The average leveling time of the levels with a time (levels skipped at once don't count)."]),
+		UI.StatRow(box, L["Time spent leveling"], L["All timed levels together, without the time you paused."]),
 		UI.StatRow(box, L["XP from"]),
 	}
 	return box
@@ -233,6 +255,11 @@ function UI.LevelTip(owner, item, c)
 		lines[#lines + 1] = L["Skipped: you gained more than one level at once."]
 	elseif item.t and item.t > 0 then
 		lines[#lines + 1] = { L["Took"], U.DurationLong(item.t) }
+		local paused = Data.Paused(item)
+		if paused then
+			lines[#lines + 1] = { L["Leveling"], U.DurationLong(item.t - paused) }
+			lines[#lines + 1] = { L["Paused"], U.DurationLong(paused) }
+		end
 		local diff = c and Data.Change(c, item.level)
 		if diff and diff ~= 0 then
 			lines[#lines + 1] = { L["Compared with the level before"], diff < 0 and C(COLOR.green, "-" .. U.DurationLong(-diff))
@@ -280,20 +307,25 @@ local function tick(panel)
 	end
 	local b = panel.banner
 	local atMax = T:AtMax()
-	local levelTime = T:LevelTime()
+	local leveling = T:LevelingTime()
 	local rate, eta = T:Rate(), T:ETA()
 	local played = T:Played()
 	if atMax then
 		b.tiles[2].value:SetText(played and U.Duration(played) or dash())
 	else
-		b.tiles[2].value:SetText(levelTime and U.Duration(levelTime) or dash())
+		b.tiles[2].value:SetText(leveling and U.Duration(leveling) or dash())
 		b.tiles[3].value:SetText(eta and U.Duration(eta) or dash())
 		b.tiles[4].value:SetText(rate and U.Short(rate) or dash())
 	end
 
 	local this = panel.this.rows
 	if not atMax then
-		this[1].value:SetText(levelTime and U.DurationLong(levelTime) or C(COLOR.grey, L["reading /played..."]))
+		local text = leveling and U.DurationLong(leveling) or C(COLOR.grey, L["reading /played..."])
+		local paused = ns.Pause:LevelPaused()
+		if leveling and paused >= 1 then
+			text = text .. C(COLOR.grey, " (" .. format(L["%s paused"], U.Duration(paused)) .. ")")
+		end
+		this[1].value:SetText(text)
 		if T:XPDisabled() then
 			this[3].value:SetText(C(COLOR.orange, L["experience is off"]))
 		elseif eta then
@@ -305,7 +337,12 @@ local function tick(panel)
 
 	local s = T.session
 	local rows = panel.session.rows
-	rows[1].value:SetText(U.Duration(T:SessionTime()))
+	local length = U.Duration(T:SessionTime())
+	local sessionPaused = ns.Pause:SessionPaused()
+	if sessionPaused >= 1 then
+		length = length .. C(COLOR.grey, " (" .. format(L["%s paused"], U.Duration(sessionPaused)) .. ")")
+	end
+	rows[1].value:SetText(length)
 	local gained = U.Number(s.xp)
 	if s.levels > 0 then
 		gained = gained .. C(COLOR.grey, " (" .. format(s.levels == 1 and L["%d level"] or L["%d levels"], s.levels) .. ")")
@@ -365,18 +402,18 @@ local function refreshBanner(panel)
 		b.tiles[2].tip = L["All the time on this character, as /played says."]
 		b.tiles[3].label:SetText(L["Time leveling"])
 		b.tiles[3].value:SetText(stats.count > 0 and U.Duration(stats.total) or dash())
-		b.tiles[3].tip = L["All timed levels together."]
+		b.tiles[3].tip = L["All timed levels together, without the time you paused."]
 		b.tiles[4].label:SetText(L["Average level"])
 		b.tiles[4].value:SetText(stats.average and U.Duration(stats.average) or dash())
 		b.tiles[4].tip = nil
 	else
 		b.tiles[1].label:SetText(L["Level"])
 		b.tiles[2].label:SetText(L["This level"])
-		b.tiles[2].tip = L["Counted like /played: all the time you are logged in on this character since you reached this level."]
+		b.tiles[2].tip = L["Counted like /played: all the time you are logged in on this character since you reached this level, without the time you paused."]
 		b.tiles[3].label:SetText(L["Next level in"])
 		b.tiles[3].tip = L["At the pace of this session (the XP per hour)."]
 		b.tiles[4].label:SetText(L["XP per hour"])
-		b.tiles[4].tip = L["The XP of this session, per hour of it."]
+		b.tiles[4].tip = L["The XP of this session, per hour of leveling (time paused doesn't count)."]
 	end
 end
 
@@ -387,6 +424,7 @@ local function refreshThisLevel(panel)
 	local cur, maxXP, rested, frac = T:XP()
 	local reached = c.levels[T.level - 1]
 	local reachedText = reached and reached.at and U.DateTime(reached.at) or C(COLOR.grey, L["before timing began"])
+	refreshPause(box)
 	if T:AtMax() then
 		setRows(box, MAX_ROWS, T.level)
 		box.title:SetText(L["Max level"])
@@ -446,12 +484,12 @@ local function refreshRecent(panel)
 			if item.skipped then
 				row.time:SetText(C(COLOR.grey, L["skipped"]))
 			elseif Data.Timed(item) then
-				row.time:SetText(U.Duration(item.t))
+				row.time:SetText(U.Duration(Data.LevelingTime(item)))
 			else
 				row.time:SetText(C(COLOR.grey, L["not timed"]))
 			end
 			row.date:SetText(item.at and U.Ago(item.at) or "")
-			row.bar:SetPace(Data.Timed(item) and item.t or 0, longest)
+			row.bar:SetPace(Data.LevelingTime(item) or 0, longest, nil, nil, nil, Data.Paused(item))
 			row:Show()
 		else
 			row:Hide()
