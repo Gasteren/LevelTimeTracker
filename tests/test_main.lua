@@ -1037,7 +1037,7 @@ T("time paused doesn't count for XP per hour, the time to the next level or the 
 	MOCK.GainXP(300) -- gathering while paused
 	MOCK.Advance(1200)
 	Near(tracker():Rate(), 7200, 0.01, "the paused 20 minutes and their XP don't count")
-	Eq(tracker():RecentRates(), nil, "the last 10 minutes were all paused")
+	Near(tracker():RecentRates(), 7200, 0.01, "the last 10 minutes of leveling were before the pause")
 	NS.Pause:Stop()
 	MOCK.Kill(600)
 	MOCK.Advance(300)
@@ -1046,11 +1046,44 @@ T("time paused doesn't count for XP per hour, the time to the next level or the 
 	Near(tracker():Rate(), 7200, 0.01)
 	local cur, maxXP = tracker():XP()
 	Near(tracker():ETA(), (maxXP - cur) / 7200 * 3600, 0.01)
-	-- The last 10 minutes: 300 s paused, then 300 s of leveling with 600 XP and a kill.
+	-- The last 10 minutes of leveling: 300 s before the pause without XP, and 300 s after it with a kill of 600 XP.
 	local xpRate, killRate = tracker():RecentRates()
-	Near(xpRate, 600 / 300 * 3600, 0.01)
-	Near(killRate, 1 / 300 * 3600, 0.01)
+	Near(xpRate, 600 / 600 * 3600, 0.01)
+	Near(killRate, 1 / 600 * 3600, 0.01)
 	Near(tracker():KillRate(), 1 / 900 * 3600, 0.01)
+end)
+
+T("the pace of the last 10 minutes stands still while paused, even right after turning in quests", function()
+	Boot()
+	MOCK.Advance(299)
+	for _ = 1, 10 do
+		MOCK.Kill(50)
+		MOCK.Advance(30)
+	end
+	-- The quests at the end of a dungeon, turned in back in town, then a pause.
+	MOCK.Quest(600)
+	MOCK.Quest(600)
+	local xpRate, killRate = tracker():RecentRates()
+	Near(xpRate, 1700 / 600 * 3600, 0.01)
+	Near(killRate, 10 / 600 * 3600, 0.01)
+	NS.Pause:Start()
+	for minute = 1, 30 do
+		MOCK.Advance(60)
+		local x, k = tracker():RecentRates()
+		Near(x, xpRate, 0.01, ("XP per hour after %d minutes paused"):format(minute))
+		Near(k, killRate, 0.01, ("kills per hour after %d minutes paused"):format(minute))
+	end
+	-- Back to leveling: the last 10 minutes of leveling go on from before the pause.
+	MOCK.Kill(50)
+	Ok(not NS.Pause:On())
+	MOCK.Advance(300)
+	xpRate, killRate = tracker():RecentRates()
+	Near(xpRate, 1750 / 600 * 3600, 0.01, "the 5 minutes before the pause and the 5 after it")
+	Near(killRate, 11 / 600 * 3600, 0.01)
+	MOCK.Advance(60)
+	xpRate, killRate = tracker():RecentRates()
+	Near(xpRate, 1650 / 600 * 3600, 0.01, "the first two kills are past the last 10 minutes of leveling")
+	Near(killRate, 9 / 600 * 3600, 0.01)
 end)
 
 T("a level reached while paused: the paused time splits at the ding and the pause goes on", function()
@@ -1094,6 +1127,7 @@ end)
 T("logging out while paused saves the pause and the session's paused time", function()
 	Boot()
 	MOCK.Advance(99)
+	MOCK.Quest(500)
 	NS.Pause:Start()
 	MOCK.GainXP(200)
 	MOCK.Advance(300)
@@ -1105,17 +1139,17 @@ T("logging out while paused saves the pause and the session's paused time", func
 	Eq(saved.pause.savedAt, MOCK.ServerTime())
 	Eq(saved.session.paused, 300)
 	Eq(saved.session.pausedXP, 200)
-	Eq(#saved.session.pauses, 1)
-	Eq(saved.session.pauses[1][1], 300, "the pause began 300 s before")
-	Eq(saved.session.pauses[1][2], 0, "and went on to the logout")
+	Eq(#saved.session.gains, 1, "the XP while paused isn't in the last 10 minutes of leveling")
+	Eq(saved.session.gains[1][1], 0, "the quest is 0 s of leveling ago: the 300 s paused don't age it")
+	Eq(saved.session.gains[1][2], 500)
 end)
 
 T("a /reload while paused: the pause goes on and the seconds of the reload count as paused", function()
 	local now = MOCK.ServerTime()
 	local c = savedChar({ played = 17500, levelPlayed = 1300, playedAt = now - 3,
 		pause = { on = true, level = 12, done = 300, ran = 300, savedAt = now - 3 },
-		session = { xp = 0, levels = 0, elapsed = 600, savedAt = now - 3, paused = 300, pausedXP = 0,
-			pauses = { { 300, 0 } } } })
+		session = { xp = 900, levels = 0, elapsed = 600, savedAt = now - 3, paused = 300, pausedXP = 0,
+			gains = { { 0, 600 }, { 200, 300 } } } })
 	Boot({ db = db({ [KEY] = c }), reload = true })
 	Ok(NS.Pause:On(), "still paused")
 	Near(tracker():LevelTime(), 1304, 0.01)
@@ -1123,8 +1157,12 @@ T("a /reload while paused: the pause goes on and the seconds of the reload count
 	Near(NS.Pause:Current(), 304, 0.01, "the pause, the reload included")
 	Near(NS.Pause:SessionPaused(), 304, 0.01)
 	Near(tracker():ActiveTime(), 300, 0.01)
-	Near(NS.Pause:PausedWithin(600), 304, 0.01, "the last 10 minutes know of the pause")
+	Near(tracker():RecentRates(), 900 / 300 * 3600, 0.01, "the pace of the last 10 minutes as it was: the reload didn't age it")
 	Eq(char().pause.savedAt, nil)
+	-- Back to leveling, the XP ages from where it was.
+	NS.Pause:Stop()
+	MOCK.Advance(401)
+	Near(tracker():RecentRates(), 600 / 600 * 3600, 0.01, "the 300 XP from 200 s of leveling before the reload is past the last 10 minutes")
 end)
 
 T("a new login while paused: the pause goes on, the time logged out doesn't count", function()

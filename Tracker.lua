@@ -15,25 +15,25 @@ local RELOAD_GRACE = 300
 local MIN_RATE_TIME = 120
 -- Two level-ups closer together than this are one jump: the level in between was skipped.
 local SAME_MOMENT = 2
--- The pace right now: the XP and kills of the last 10 minutes.
+-- The pace right now: the XP and kills of the last 10 minutes of leveling.
 local RECENT = 600
 -- The level-up line in chat waits (up to this long) for a kill or quest whose XP is still on its way.
 local ANNOUNCE_WAIT = 5
 -- Level-ups this close together are levels gained at once: one line in chat.
 local MERGE = 0.3
 
-Tracker.RELOAD_GRACE, Tracker.RECENT = RELOAD_GRACE, RECENT
+Tracker.RELOAD_GRACE = RELOAD_GRACE
 
--- paused: seconds paused this session (Pause.lua), pausedXP: XP gained while paused, pauses: { start, stop } of the
--- paused stretches of the last 10 minutes; gains and killTimes: { time, XP } of the last 10 minutes.
+-- paused: seconds paused this session (Pause.lua), pausedXP: XP gained while paused; gains and killTimes: { when, XP }
+-- of the last 10 minutes of leveling, `when` in seconds of leveling this session (ActiveTime), so a pause doesn't age them.
 local function newSession()
-	return { start = GetTime(), xp = 0, levels = 0, kills = 0, quests = 0, paused = 0, pausedXP = 0, pauses = {},
-		gains = {}, killTimes = {} }
+	return { start = GetTime(), xp = 0, levels = 0, kills = 0, quests = 0, paused = 0, pausedXP = 0, gains = {},
+		killTimes = {} }
 end
 
 Tracker.level = 0
-Tracker.session = { start = 0, xp = 0, levels = 0, kills = 0, quests = 0, paused = 0, pausedXP = 0, pauses = {},
-	gains = {}, killTimes = {} }
+Tracker.session = { start = 0, xp = 0, levels = 0, kills = 0, quests = 0, paused = 0, pausedXP = 0, gains = {},
+	killTimes = {} }
 Tracker.xp = { cur = 0, max = 0, level = 0 }
 
 local function readXP()
@@ -269,10 +269,10 @@ function Tracker:ETA()
 	return max(0, maxXP - cur) / rate * 3600
 end
 
--- Adds an XP gain or a kill to the session's list of the last 10 minutes ({ time, XP }).
+-- Adds an XP gain or a kill to the session's list of the last 10 minutes of leveling ({ when, XP }, see newSession).
 function Tracker:Recent(list, value)
 	local entries = self.session[list]
-	local now = GetTime()
+	local now = self:ActiveTime()
 	entries[#entries + 1] = { now, value }
 	local keep, n = 0, #entries
 	for i = 1, n do
@@ -307,26 +307,26 @@ function Tracker:Counted(kind)
 	end
 end
 
--- The pace right now: XP and kills per hour of leveling over the last 10 minutes (the session, while it is shorter;
--- time paused doesn't count); nil early on.
+-- The pace right now: XP and kills per hour over the last 10 minutes of leveling (the session's, while it is shorter);
+-- nil early on. Time paused doesn't count, so the pace stands still while paused and goes on from there after it.
 function Tracker:RecentRates()
-	local span = min(RECENT, self:SessionTime())
-	local active = span - ns.Pause:PausedWithin(span)
-	if active < MIN_RATE_TIME then
+	local now = self:ActiveTime()
+	local span = min(RECENT, now)
+	if span < MIN_RATE_TIME then
 		return nil
 	end
-	local now, xp, kills = GetTime(), 0, 0
+	local xp, kills = 0, 0
 	for _, e in ipairs(self.session.gains) do
-		if now - e[1] <= RECENT then
+		if now - e[1] <= span then
 			xp = xp + e[2]
 		end
 	end
 	for _, e in ipairs(self.session.killTimes) do
-		if now - e[1] <= RECENT then
+		if now - e[1] <= span then
 			kills = kills + 1
 		end
 	end
-	return xp / active * 3600, kills / active * 3600
+	return xp / span * 3600, kills / span * 3600
 end
 
 -- Kills per hour of leveling this session (nil early on, or without kills).
@@ -597,19 +597,15 @@ function Tracker:OnEnteringWorld(_, isReloadingUi)
 		s.xp, s.levels = tonumber(saved.xp) or 0, tonumber(saved.levels) or 0
 		s.kills, s.quests = tonumber(saved.kills) or 0, tonumber(saved.quests) or 0
 		s.paused, s.pausedXP = tonumber(saved.paused) or 0, tonumber(saved.pausedXP) or 0
-		-- The last 10 minutes, saved as seconds before logging out.
+		-- The last 10 minutes of leveling, saved as seconds of leveling before logging out. The session's leveling time
+		-- goes on from where it was (the seconds of the reload count as leveling unless paused).
+		local leveled = (tonumber(saved.elapsed) or 0) - s.paused
 		for _, list in ipairs({ "gains", "killTimes" }) do
 			for _, e in ipairs(type(saved[list]) == "table" and saved[list] or {}) do
 				local ago, value = tonumber(e[1]), tonumber(e[2])
-				if ago and value and ago + away <= RECENT then
-					s[list][#s[list] + 1] = { GetTime() - away - ago, value }
+				if ago and value and ago <= RECENT then
+					s[list][#s[list] + 1] = { leveled - ago, value }
 				end
-			end
-		end
-		for _, e in ipairs(type(saved.pauses) == "table" and saved.pauses or {}) do
-			local from, to = tonumber(e[1]), tonumber(e[2])
-			if from and to and to + away <= RECENT then
-				s.pauses[#s.pauses + 1] = { GetTime() - away - from, GetTime() - away - to }
 			end
 		end
 		self.session = s
@@ -643,7 +639,8 @@ function Tracker:OnLogout()
 		c.played, c.levelPlayed, c.playedAt = floor(self:Played() + 0.5), floor(self:LevelTime() + 0.5), stamp
 	end
 	c.xpCur, c.xpMax = readXP()
-	local s, now = self.session, GetTime()
+	-- The last 10 minutes of leveling, as seconds of leveling before now.
+	local s, now = self.session, self:ActiveTime()
 	local function ages(list)
 		local out = {}
 		for _, e in ipairs(list) do
@@ -653,14 +650,7 @@ function Tracker:OnLogout()
 		end
 		return out
 	end
-	local pauses = {}
-	for _, e in ipairs(s.pauses) do
-		local stop = e[2] or now
-		if now - stop <= RECENT then
-			pauses[#pauses + 1] = { floor(now - e[1] + 0.5), floor(now - stop + 0.5) }
-		end
-	end
 	c.session = { xp = s.xp, levels = s.levels, kills = s.kills, quests = s.quests,
 		elapsed = floor(self:SessionTime() + 0.5), savedAt = stamp, gains = ages(s.gains), killTimes = ages(s.killTimes),
-		paused = floor(s.paused + 0.5), pausedXP = s.pausedXP, pauses = pauses }
+		paused = floor(s.paused + 0.5), pausedXP = s.pausedXP }
 end

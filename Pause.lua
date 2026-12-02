@@ -57,19 +57,6 @@ function Pause:SessionPaused()
 	return (tonumber(ns.Tracker.session.paused) or 0) + running()
 end
 
--- Seconds paused in the last `span` seconds.
-function Pause:PausedWithin(span)
-	local now = GetTime()
-	local from, total = now - span, 0
-	for _, seg in ipairs(ns.Tracker.session.pauses or {}) do
-		local a, b = max(seg[1], from), seg[2] or now
-		if b > a then
-			total = total + b - a
-		end
-	end
-	return total
-end
-
 -- The paused time since `since` goes into the level and the session.
 local function bank(now)
 	if not Pause.since then
@@ -83,28 +70,9 @@ local function bank(now)
 	Pause.since = now
 end
 
--- A stretch of paused time starts (the session keeps those of its last 10 minutes, for the pace right now).
-local function begin(at)
-	local s = ns.Tracker.session
-	local list, keep = s.pauses, {}
-	for _, seg in ipairs(list) do
-		if not seg[2] or at - seg[2] <= ns.Tracker.RECENT then
-			keep[#keep + 1] = seg
-		end
-	end
-	keep[#keep + 1] = { at }
-	s.pauses = keep
-	Pause.since = at
-end
-
 local function finish(now)
 	bank(now)
 	Pause.since = nil
-	local list = ns.Tracker.session.pauses
-	local last = list[#list]
-	if last and not last[2] then
-		last[2] = now
-	end
 end
 
 function Pause:Start()
@@ -122,8 +90,7 @@ function Pause:Start()
 	end
 	p.on = true
 	local now = GetTime()
-	self.startedAt = now
-	begin(now)
+	self.startedAt, self.since = now, now
 	ns.Print(L["paused. From now on the time counts apart from your leveling. A kill or quest that gives XP ends the pause."])
 	ns:Fire("PAUSE", true)
 	return true
@@ -193,7 +160,7 @@ function Pause:Continue(isReloadingUi)
 		end
 	end
 	self.startedAt = now - away - (tonumber(p.ran) or 0)
-	begin(now - away)
+	self.since = now - away
 	p.savedAt = nil
 end
 

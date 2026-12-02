@@ -1,7 +1,7 @@
 ## Interface: 120105, 120107, 16001
 
 ## Title: Level Time Tracker
-## Version: 2.2.0
+## Version: 2.2.1
 ## Notes: See how long every level takes, on every character: the time per level, the kills and quests it took, XP and kills per hour, the time to the next level and your whole leveling journey, with a pause button for time that isn't leveling. For World of Warcraft: Midnight and World of Warcraft: Forever.
 ## Author: Frost Forever | EU Normal Ruleset
 ## X-Curse-Project-ID: 1425147
