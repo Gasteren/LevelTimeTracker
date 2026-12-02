@@ -170,7 +170,7 @@ local function buildSession(panel, top)
 		UI.StatRow(box, L["XP gained"], L["The XP of this session, and the levels it gave."]),
 		UI.StatRow(box, L["XP per hour"], L["The XP of this session, per hour of leveling (time paused doesn't count)."]),
 		UI.StatRow(box, L["Kills and quests"], L["The kills that gave XP this session (and how many per hour), and the quests turned in for XP."]),
-		UI.StatRow(box, L["Last 10 minutes"], L["Your pace right now: the XP and the kills of the last 10 minutes, per hour (time paused doesn't count)."]),
+		UI.StatRow(box, L["Last 10 minutes"], L["Your pace right now: the XP and the kills per hour of your last 10 minutes of leveling. Time paused doesn't count: the pace stands still while you're paused."]),
 		UI.StatRow(box, L["Played in total"], L["All the time on this character, as /played says."]),
 	}
 	return box
