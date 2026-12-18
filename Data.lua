@@ -26,6 +26,7 @@ local DEFAULTS = {
 	miniAtMax = false, -- keep the mini tracker at max level
 	miniHideCombat = false,
 	miniKills = true, -- kills and quests to go on the mini tracker
+	miniToGo = false, -- the mini tracker's big number: the time to the next level instead of the time on this level
 	scale = 1,
 	theme = "classic",
 	tab = "overview",

@@ -87,21 +87,26 @@ local function create(panel)
 
 	y = -100
 	header(panel, L["Mini tracker"], x1, y)
+	-- Its switches, a little closer together than the chat's so the six fit above the commands.
+	local pitch = 24
 	get, set = setting("mini")
 	add(W.Check(panel, L["Show the mini tracker"], L["A small bar with your level, the time on it and the time to the next level. Click it to open this window."], get, set))
 		:SetPoint("TOPLEFT", x1, y - 22)
 	get, set = setting("miniLocked")
 	add(W.Check(panel, L["Lock its position"], L["The mini tracker can't be dragged while this is on."], get, set))
-		:SetPoint("TOPLEFT", x1 + 18, y - 48)
+		:SetPoint("TOPLEFT", x1 + 18, y - 22 - pitch)
 	get, set = setting("miniAtMax")
 	add(W.Check(panel, L["Keep it at max level"], L["Without this, the mini tracker goes away once a character reaches max level."], get, set))
-		:SetPoint("TOPLEFT", x1 + 18, y - 74)
+		:SetPoint("TOPLEFT", x1 + 18, y - 22 - 2 * pitch)
 	get, set = setting("miniHideCombat")
 	add(W.Check(panel, L["Hide it in combat"], nil, get, set))
-		:SetPoint("TOPLEFT", x1 + 18, y - 100)
+		:SetPoint("TOPLEFT", x1 + 18, y - 22 - 3 * pitch)
 	get, set = setting("miniKills")
 	panel.miniKills = add(W.Check(panel, L["Show kills and quests to go"], L["A line under the bar: about how many kills or quests the rest of the level takes, and your XP per hour of the last 10 minutes."], get, set))
-	panel.miniKills:SetPoint("TOPLEFT", x1 + 18, y - 126)
+	panel.miniKills:SetPoint("TOPLEFT", x1 + 18, y - 22 - 4 * pitch)
+	get, set = setting("miniToGo")
+	panel.miniToGo = add(W.Check(panel, L["Show the time to level up instead"], L["The mini tracker's big number becomes the time to your next level, at your pace this session, instead of the time on this level. The time on this level is still in its tooltip."], get, set))
+	panel.miniToGo:SetPoint("TOPLEFT", x1 + 18, y - 22 - 5 * pitch)
 
 	y = -6
 	header(panel, L["Window"], x2, y)
