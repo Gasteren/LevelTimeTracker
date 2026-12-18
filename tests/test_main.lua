@@ -1243,11 +1243,12 @@ T("a level paused from start to end has no leveling time to rank", function()
 	Eq(Text(NS.UI.panels.overview.records.rows[1].value), "-")
 end)
 
-T("the commands on the Options page fit their box", function()
+T("the Options page fits: the switches above the commands, the commands in their box", function()
 	MOCK.fontScale = 1.2
 	Boot()
 	NS.UI.Show("options")
-	local box = NS.UI.panels.options.commands
+	local p = NS.UI.panels.options
+	local box = p.commands
 	Eq(#box.rows, #NS.COMMANDS)
 	for i, row in ipairs(box.rows) do
 		Ok(Inside(row, box, 0.5), ("command %d inside the box"):format(i))
@@ -1255,6 +1256,18 @@ T("the commands on the Options page fit their box", function()
 			Ok(Inside(fs, box, 0.5) and Rect(fs).h <= Rect(row).h, ("command %d's text fits its line, with bigger fonts"):format(i))
 		end
 	end
+	-- The switches of the left column (chat and the mini tracker) stay clear of the commands' title and of the right
+	-- column, with bigger fonts.
+	local title, right, seen = Rect(box.title), Rect(p.about).l, 0
+	for _, w in ipairs(p.controls) do
+		if w.label and Rect(w).l < right then
+			seen = seen + 1
+			local name = Text(w.label)
+			Ok(Rect(w).b >= title.b + title.h, name .. ": above the commands")
+			Ok(Rect(w.label).l + Rect(w.label).w <= right, name .. ": clear of the right column")
+		end
+	end
+	Eq(seen, 8, "two chat switches and six for the mini tracker")
 end)
 
 ---------------------------------------------------------------------------
@@ -1635,6 +1648,50 @@ T("the mini tracker goes away at max level, in combat (if wanted) and in pet bat
 	NS:Fire("SETTINGS_CHANGED", "miniAtMax")
 	Ok(mini:IsShown(), "kept at max level when wanted")
 	Eq(Text(mini.time), "Max level")
+end)
+
+T("an option makes the time to the next level the mini tracker's big number", function()
+	Boot()
+	local mini = LevelTimeTrackerMini
+	Eq(NS.S.miniToGo, false, "off by default")
+	NS.UI.Show("options")
+	local check = NS.UI.panels.options.miniToGo
+	check:Click()
+	Eq(NS.S.miniToGo, true)
+	Eq(Text(mini.time), "- to go", "before there is a pace to go by")
+	Eq(Text(mini.eta), "", "the time on this level is gone")
+	MOCK.GainXP(1000)
+	MOCK.Advance(200)
+	local eta = tracker():ETA()
+	Ok(eta, "a pace")
+	local shown = NS.U.Duration(eta)
+	Eq(mini.time:GetText(), shown .. "|cff9d9d9d to go|r", "the time in white, the words in grey")
+	Eq(Text(mini.eta), "", "nothing next to the button")
+	Ok(Inside(mini.time, mini) and not mini.time:IsTruncated(), "room for it")
+	Fire(mini, "OnEnter")
+	Has(MOCK.TooltipText(), "Time on this level | 18m 21s", "the time on this level is still in the tooltip")
+	-- Paused: it stands still, in grey, next to the pause (both fit, with bigger fonts too).
+	NS.Pause:Start()
+	MOCK.Advance(90)
+	Eq(mini.time:GetText(), "|cff9d9d9d" .. shown .. "|r")
+	Eq(Text(mini.eta), "Paused 1m 30s")
+	MOCK.fontScale = 1.2
+	MOCK.Advance(600) -- "Paused 11m 30s"
+	Ok(not mini.time:IsTruncated() and Rect(mini.time).l + 0.55 * 12 * 1.2 * #shown <= Rect(mini.eta).l,
+		"the time to go and the pause side by side")
+	MOCK.fontScale = 1
+	NS.Pause:Stop()
+	-- Experience off: nothing to go by.
+	MOCK.player.xpDisabled = true
+	MOCK.Advance(1)
+	Eq(Text(mini.time), "- to go")
+	Eq(Text(mini.eta), "XP off")
+	MOCK.player.xpDisabled = false
+	-- Off again: the time on this level, and the time to go small next to the button.
+	check:Click()
+	Eq(NS.S.miniToGo, false)
+	Eq(Text(mini.time), NS.U.Duration(tracker():LevelingTime()))
+	Eq(Text(mini.eta), NS.U.Duration(tracker():ETA()) .. " to go")
 end)
 
 ---------------------------------------------------------------------------

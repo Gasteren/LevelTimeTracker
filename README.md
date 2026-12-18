@@ -21,7 +21,7 @@ Everything is in one window in the style of the game's own frames, with a small 
 - 🏆 **Records**: your fastest, slowest and average level, all the time you spent leveling, and where its XP came from
 - 📜 **Every level in a list** you can sort, with a bar that shows how long each level took next to the others (time paused in grey), and its kills and quests
 - 👥 **All your characters** on one page: level, time spent leveling, average level, `/played` and when you last played them
-- 🪟 **Mini tracker**: your level, the time on it, the time to the next level, the XP bar, the pause button, and the kills or quests to go with your XP per hour, in a small box you can drag anywhere
+- 🪟 **Mini tracker**: your level, the time on it, the time to the next level, the XP bar, the pause button, and the kills or quests to go with your XP per hour, in a small box you can drag anywhere. It can also lead with the time to your next level instead of the time on this one
 - 🎨 **Four looks**: Classic, Steel, Horde and Alliance, and a UI size slider
 - ⚡ **Levels gained at once** (one big quest turn-in) are noted as such instead of showing up as zero-second levels
 - 🗂️ **Keeps your Level Time Tracker 1.x times** when you update
@@ -72,6 +72,7 @@ Open them with `/ltt options`, or in the game's **Options → AddOns → Level T
 | Keep it at max level | Without this, the mini tracker goes away at max level |
 | Hide it in combat | The mini tracker steps aside while you fight |
 | Show kills and quests to go | A line on the mini tracker with about how many kills or quests the level still takes, and your XP per hour of the last 10 minutes |
+| Show the time to level up instead | The mini tracker's big number is the time to your next level (at your pace this session) instead of the time on this level |
 | UI size | Makes the window and the mini tracker bigger or smaller |
 | Look | Classic, Steel, Horde or Alliance |
 

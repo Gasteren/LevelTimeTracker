@@ -110,6 +110,21 @@ local function showButton(shown)
 	end
 end
 
+-- The time to the next level as the big number (Options: "Show the time to level up instead"): "13m 28s to go" with
+-- the words in grey, or all grey before there is a pace to go by ("- to go").
+local function bigToGo(eta, paused)
+	if paused then
+		-- It stands still, in grey, and leaves room for "Paused 12m 26s" next to it.
+		return C(COLOR.grey, eta and U.Duration(eta) or "-")
+	end
+	local text = L["%s to go"]
+	local before, after = text:match("^(.-)%%s(.*)$")
+	if not eta or not before then
+		return C(COLOR.grey, format(text, eta and U.Duration(eta) or "-"))
+	end
+	return (before ~= "" and C(COLOR.grey, before) or "") .. U.Duration(eta) .. (after ~= "" and C(COLOR.grey, after) or "")
+end
+
 local function update()
 	if not frame or not frame:IsShown() then
 		return
@@ -134,18 +149,23 @@ local function update()
 	b:SetNormalTexture(paused and PLAY_ART or PAUSE_ART)
 	b.tipTitle = paused and L["Resume"] or L["Pause"]
 	b.tipText = paused and UI.RESUME_TIP or UI.PAUSE_TIP
-	-- While paused the leveling time stands still (in grey).
-	local leveling = T:LevelingTime()
-	if leveling then
+	-- The big number: the time on this level (it stands still, in grey, while paused), or the time to the next level.
+	local toGoFirst = ns.S.miniToGo
+	local leveling, eta = T:LevelingTime(), T:ETA()
+	if toGoFirst then
+		frame.time:SetText(bigToGo(eta, paused))
+	elseif leveling then
 		frame.time:SetText(paused and C(COLOR.grey, U.Duration(leveling)) or U.Duration(leveling))
 	else
 		frame.time:SetText(C(COLOR.grey, "..."))
 	end
-	local eta = T:ETA()
+	-- Next to the button: the pause or experience being off, else the time to go (when it isn't the big number).
 	if paused then
 		frame.eta:SetText(C(COLOR.orange, format(L["Paused %s"], U.Duration(ns.Pause:Current()))))
 	elseif T:XPDisabled() then
 		frame.eta:SetText(C(COLOR.orange, L["XP off"]))
+	elseif toGoFirst then
+		frame.eta:SetText("")
 	else
 		frame.eta:SetText(eta and C(COLOR.grey, format(L["%s to go"], U.Duration(eta))) or "")
 	end
